@@ -1,0 +1,6 @@
+{
+  "name": "Lampstand",
+  "description": "A calm, privacy-first Bible study and sermon prep app with Explore, Study, and Preach modes powered by public-domain Scripture translations (WEB, KJV, BSB).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1216 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 24 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isGroupMember(groupId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+    }
+
+    function isGroupLeader(groupId) {
+      return isGroupMember(groupId) &&
+        get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.role == 'leader';
+    }
+
+    function isUnmutedGroupMember(groupId) {
+      return isGroupMember(groupId) && (
+        !('muted' in get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data) ||
+        get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.muted != true
+      );
+    }
+
+    // Shared value-object validators
+    function isValidVerseRef(ref) {
+      return ref is map &&
+        ref.keys().hasAll(['bookId', 'chapter', 'verseStart']) &&
+        ref.keys().hasOnly(['bookId', 'chapter', 'verseStart', 'verseEnd', 'translationId']) &&
+        ref.bookId is string && ref.bookId.size() >= 2 && ref.bookId.size() <= 10 && ref.bookId.matches('^[A-Z0-9]+$') &&
+        ref.chapter is int && ref.chapter >= 1 && ref.chapter <= 150 &&
+        ref.verseStart is int && ref.verseStart >= 1 && ref.verseStart <= 176 &&
+        (!('verseEnd' in ref) || (ref.verseEnd is int && ref.verseEnd >= ref.verseStart && ref.verseEnd <= 176)) &&
+        (!('translationId' in ref) || (ref.translationId is string && ref.translationId.size() >= 2 && ref.translationId.size() <= 16 && ref.translationId.matches('^[A-Z0-9_\\-]+$')));
+    }
+
+    function isValidPreferences(prefs) {
+      return prefs is map &&
+        prefs.keys().hasAll(['theme', 'fontSize', 'lineSpacing', 'defaultTranslationId', 'showVerseNumbers']) &&
+        prefs.keys().hasOnly([
+          'theme',
+          'fontSize',
+          'lineSpacing',
+          'defaultTranslationId',
+          'secondaryTranslationId',
+          'parallelEnabled',
+          'parallelTranslations',
+          'showVerseNumbers',
+          'textScale',
+          'highContrast'
+        ]) &&
+        prefs.theme is string && prefs.theme in ['light', 'dark', 'sepia'] &&
+        prefs.fontSize is string && prefs.fontSize in ['sm', 'md', 'lg', 'xl'] &&
+        prefs.lineSpacing is string && prefs.lineSpacing in ['normal', 'relaxed'] &&
+        prefs.defaultTranslationId is string && prefs.defaultTranslationId in ['WEB', 'KJV', 'BSB'] &&
+        (!('secondaryTranslationId' in prefs) || (prefs.secondaryTranslationId is string && prefs.secondaryTranslationId in ['WEB', 'KJV', 'BSB'])) &&
+        (!('parallelEnabled' in prefs) || prefs.parallelEnabled is bool) &&
+        (!('parallelTranslations' in prefs) || (
+          prefs.parallelTranslations is list &&
+          prefs.parallelTranslations.size() >= 1 &&
+          prefs.parallelTranslations.size() <= 3 &&
+          prefs.parallelTranslations[0] is string &&
+          prefs.parallelTranslations.hasOnly(['WEB', 'KJV', 'BSB'])
+        )) &&
+        prefs.showVerseNumbers is bool &&
+        (!('textScale' in prefs) || (prefs.textScale is int && prefs.textScale >= 90 && prefs.textScale <= 140)) &&
+        (!('highContrast' in prefs) || prefs.highContrast is bool);
+    }
+
+    // Entity validation blueprints
+    function isValidUser(data, uid) {
+      return data is map &&
+        data.keys().hasAll(['uid', 'displayName', 'email', 'mode', 'preferences', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'mode',
+          'preferences',
+          'onboardingCompleted',
+          'journeyStage',
+          'theologicalTradition',
+          'primaryGoal',
+          'lastReadRef',
+          'subscriptionTier',
+          'analyticsOptIn',
+          'vaultEnabled',
+          'vaultSalt',
+          'vaultCheck',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid == uid &&
+        data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        data.mode is string && data.mode in ['explore', 'study', 'preach'] &&
+        isValidPreferences(data.preferences) &&
+        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
+        (!('journeyStage' in data) || (data.journeyStage is string && data.journeyStage in ['new_to_bible', 'growing_in_faith', 'teach_or_lead', 'preach_regularly'])) &&
+        (!('theologicalTradition' in data) || (data.theologicalTradition is string && data.theologicalTradition in ['no_preference', 'non_denominational', 'reformed', 'wesleyan_methodist', 'baptist', 'anglican_liturgical', 'pentecostal_charismatic', 'catholic', 'orthodox', 'anabaptist'])) &&
+        (!('primaryGoal' in data) || (data.primaryGoal is string && data.primaryGoal in ['daily_reading', 'learn_basics', 'prepare_lessons', 'prepare_sermons'])) &&
+        (!('lastReadRef' in data) || isValidVerseRef(data.lastReadRef)) &&
+        (!('subscriptionTier' in data) || (data.subscriptionTier is string && data.subscriptionTier in ['free', 'pro'])) &&
+        (!('analyticsOptIn' in data) || data.analyticsOptIn is bool) &&
+        (!('vaultEnabled' in data) || data.vaultEnabled is bool) &&
+        (!('vaultSalt' in data) || (data.vaultSalt is string && data.vaultSalt.size() <= 128)) &&
+        (!('vaultCheck' in data) || (data.vaultCheck is string && data.vaultCheck.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHighlight(data) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'verseRef', 'color', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'verseRef', 'color', 'label', 'createdAt', 'updatedAt']) &&
+        data.ownerId == request.auth.uid &&
+        isValidVerseRef(data.verseRef) &&
+        data.color is string && data.color in ['amber', 'sage', 'sky', 'rose', 'lavender'] &&
+        (!('label' in data) || (data.label is string && data.label.size() <= 80)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBookmark(data) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'verseRef', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'verseRef', 'label', 'createdAt', 'updatedAt']) &&
+        data.ownerId == request.auth.uid &&
+        isValidVerseRef(data.verseRef) &&
+        (!('label' in data) || (data.label is string && data.label.size() <= 80)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNote(data) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'verseRef', 'body', 'tags', 'visibility', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'verseRef', 'title', 'body', 'tags', 'visibility', 'sharedGroupId', 'encrypted', 'createdAt', 'updatedAt']) &&
+        data.ownerId == request.auth.uid &&
+        isValidVerseRef(data.verseRef) &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 600)) &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 20000 &&
+        data.tags is list && data.tags.size() <= 10 &&
+        (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40)) &&
+        data.visibility is string && data.visibility in ['private', 'group'] &&
+        (!('sharedGroupId' in data) || isValidId(data.sharedGroupId)) &&
+        (!('encrypted' in data) || data.encrypted is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlanProgress(data, planId) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'planId', 'currentDay', 'completedDays', 'status', 'startedAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'planId',
+          'currentDay',
+          'completedDays',
+          'skippedDays',
+          'completedDates',
+          'adjustedStartDate',
+          'reminderEnabled',
+          'reminderTime',
+          'status',
+          'startedAt',
+          'lastCompletedAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        data.planId == planId &&
+        data.planId is string && data.planId.size() >= 1 && data.planId.size() <= 64 &&
+        data.currentDay is int && data.currentDay >= 1 && data.currentDay <= 366 &&
+        data.completedDays is list && data.completedDays.size() <= 366 &&
+        (data.completedDays.size() == 0 || data.completedDays[0] is int) &&
+        (!('skippedDays' in data) || (data.skippedDays is list && data.skippedDays.size() <= 366 && (data.skippedDays.size() == 0 || data.skippedDays[0] is int))) &&
+        (!('completedDates' in data) || (data.completedDates is list && data.completedDates.size() <= 366 && (data.completedDates.size() == 0 || (data.completedDates[0] is string && data.completedDates[0].size() == 10)))) &&
+        (!('adjustedStartDate' in data) || (data.adjustedStartDate is string && data.adjustedStartDate.size() == 10 && data.adjustedStartDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('reminderEnabled' in data) || data.reminderEnabled is bool) &&
+        (!('reminderTime' in data) || (data.reminderTime is string && data.reminderTime.size() == 5 && data.reminderTime.matches('^[0-2][0-9]:[0-5][0-9]$'))) &&
+        data.status is string && data.status in ['active', 'paused', 'completed'] &&
+        data.startedAt is timestamp &&
+        (!('lastCompletedAt' in data) || data.lastCompletedAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLessonProgress(data, lessonId) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'lessonId', 'completed', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'lessonId',
+          'completed',
+          'reflectionAnswer',
+          'checkInChoice',
+          'completedAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        data.lessonId == lessonId &&
+        data.lessonId is string && data.lessonId.size() >= 1 && data.lessonId.size() <= 64 &&
+        data.completed is bool &&
+        (!('reflectionAnswer' in data) || (data.reflectionAnswer is string && data.reflectionAnswer.size() <= 2000)) &&
+        (!('checkInChoice' in data) || (data.checkInChoice is string && data.checkInChoice.size() <= 120)) &&
+        (!('completedAt' in data) || data.completedAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudyOutline(data) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'title', 'primaryText', 'bigIdea', 'durationMinutes', 'audience', 'sections', 'visibility', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'title', 'subtitle', 'primaryText', 'bigIdea', 'durationMinutes', 'audience', 'sections', 'visibility', 'createdAt', 'updatedAt']) &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 180)) &&
+        isValidVerseRef(data.primaryText) &&
+        data.bigIdea is string && data.bigIdea.size() <= 600 &&
+        data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 240 &&
+        data.audience is string && data.audience.size() >= 1 && data.audience.size() <= 80 &&
+        data.sections is list && data.sections.size() <= 15 &&
+        (data.sections.size() == 0 || (
+          data.sections[0] is map &&
+          data.sections[0].keys().hasAll(['id', 'type', 'heading', 'leaderNotes', 'questions']) &&
+          data.sections[0].id is string && data.sections[0].id.size() <= 64 &&
+          data.sections[0].type is string && data.sections[0].type in ['icebreaker', 'observation', 'context', 'discussion', 'application', 'prayer'] &&
+          data.sections[0].heading is string && data.sections[0].heading.size() <= 140 &&
+          data.sections[0].leaderNotes is string && data.sections[0].leaderNotes.size() <= 3000 &&
+          data.sections[0].questions is list && data.sections[0].questions.size() <= 10
+        )) &&
+        data.visibility is string && data.visibility in ['private', 'group'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSermon(data) {
+      return data is map &&
+        data.keys().hasAll([
+          'ownerId',
+          'title',
+          'primaryText',
+          'supportingTexts',
+          'bigIdea',
+          'topics',
+          'status',
+          'blocks',
+          'visibility',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'seriesId',
+          'seriesTitle',
+          'title',
+          'subtitle',
+          'preachDate',
+          'location',
+          'speakerName',
+          'primaryText',
+          'supportingTexts',
+          'bigIdea',
+          'topics',
+          'status',
+          'blocks',
+          'estimatedMinutes',
+          'visibility',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId == request.auth.uid &&
+        (!('seriesId' in data) || isValidId(data.seriesId)) &&
+        (!('seriesTitle' in data) || (data.seriesTitle is string && data.seriesTitle.size() <= 120)) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200)) &&
+        (!('preachDate' in data) || (data.preachDate is string && (data.preachDate.size() == 0 || (data.preachDate.size() == 10 && data.preachDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))) &&
+        (!('location' in data) || (data.location is string && data.location.size() <= 120)) &&
+        (!('speakerName' in data) || (data.speakerName is string && data.speakerName.size() <= 120)) &&
+        isValidVerseRef(data.primaryText) &&
+        data.supportingTexts is list && data.supportingTexts.size() <= 12 &&
+        (data.supportingTexts.size() == 0 || isValidVerseRef(data.supportingTexts[0])) &&
+        data.bigIdea is string && data.bigIdea.size() <= 600 &&
+        data.topics is list && data.topics.size() <= 10 &&
+        (data.topics.size() == 0 || (data.topics[0] is string && data.topics[0].size() <= 40)) &&
+        data.status is string && data.status in ['idea', 'outlining', 'drafting', 'ready', 'preached'] &&
+        data.blocks is list && data.blocks.size() <= 60 &&
+        (data.blocks.size() == 0 || (
+          data.blocks[0] is map &&
+          data.blocks[0].keys().hasAll(['id', 'type']) &&
+          data.blocks[0].id is string && data.blocks[0].id.size() >= 1 && data.blocks[0].id.size() <= 64 &&
+          data.blocks[0].type is string && data.blocks[0].type in ['heading', 'point', 'scripture', 'illustration', 'application', 'note']
+        )) &&
+        (!('estimatedMinutes' in data) || (data.estimatedMinutes is int && data.estimatedMinutes >= 5 && data.estimatedMinutes <= 120)) &&
+        data.visibility is string && data.visibility in ['private', 'group'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrayer(data) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'title', 'body', 'status', 'visibility', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'title', 'body', 'linkedVerseRef', 'status', 'answeredNote', 'answeredAt', 'visibility', 'groupId', 'encrypted', 'createdAt', 'updatedAt']) &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 600 &&
+        data.body is string && data.body.size() <= 8000 &&
+        (!('linkedVerseRef' in data) || isValidVerseRef(data.linkedVerseRef)) &&
+        data.status is string && data.status in ['praying', 'answered', 'archived'] &&
+        (!('answeredNote' in data) || (data.answeredNote is string && data.answeredNote.size() <= 4000)) &&
+        (!('answeredAt' in data) || data.answeredAt is timestamp) &&
+        data.visibility is string && data.visibility in ['private', 'group'] &&
+        (!('groupId' in data) || isValidId(data.groupId)) &&
+        (!('encrypted' in data) || data.encrypted is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGroupMembership(data, uid, groupId) {
+      return data is map &&
+        data.keys().hasAll(['uid', 'groupId', 'groupName', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['uid', 'groupId', 'groupName', 'role', 'joinedAt']) &&
+        data.uid == uid &&
+        data.uid == request.auth.uid &&
+        data.groupId == groupId &&
+        data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 100 &&
+        data.role is string && data.role in ['leader', 'member'] &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidGroup(data) {
+      return data is map &&
+        data.keys().hasAll(['name', 'description', 'createdBy', 'inviteCode', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'name',
+          'description',
+          'guidelines',
+          'createdBy',
+          'inviteCode',
+          'activePlanId',
+          'activePlanTitle',
+          'planCurrentDay',
+          'mentoringEnabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.description is string && data.description.size() <= 500 &&
+        (!('guidelines' in data) || (data.guidelines is string && data.guidelines.size() <= 1000)) &&
+        isValidId(data.createdBy) &&
+        isValidInviteCode(data.inviteCode) &&
+        (!('activePlanId' in data) || (data.activePlanId is string && data.activePlanId.size() <= 64 && (data.activePlanId.size() == 0 || data.activePlanId.matches('^[a-zA-Z0-9_\\-]+$')))) &&
+        (!('activePlanTitle' in data) || (data.activePlanTitle is string && data.activePlanTitle.size() <= 120)) &&
+        (!('planCurrentDay' in data) || (data.planCurrentDay is int && data.planCurrentDay >= 1 && data.planCurrentDay <= 366)) &&
+        (!('mentoringEnabled' in data) || data.mentoringEnabled is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGroupMember(data, groupId, memberUid) {
+      return data is map &&
+        data.keys().hasAll(['uid', 'groupId', 'displayName', 'role', 'joinedAt']) &&
+        data.keys().hasOnly([
+          'uid',
+          'groupId',
+          'displayName',
+          'role',
+          'joinedAt',
+          'completedPlanDays',
+          'notesSharedCount',
+          'prayersTappedCount',
+          'lastActiveAt',
+          'muted',
+          'seekingMentor'
+        ]) &&
+        data.uid == memberUid &&
+        data.groupId == groupId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role is string && data.role in ['leader', 'member'] &&
+        data.joinedAt is timestamp &&
+        (!('completedPlanDays' in data) || (data.completedPlanDays is int && data.completedPlanDays >= 0 && data.completedPlanDays <= 366)) &&
+        (!('notesSharedCount' in data) || (data.notesSharedCount is int && data.notesSharedCount >= 0 && data.notesSharedCount <= 5000)) &&
+        (!('prayersTappedCount' in data) || (data.prayersTappedCount is int && data.prayersTappedCount >= 0 && data.prayersTappedCount <= 5000)) &&
+        (!('lastActiveAt' in data) || data.lastActiveAt is timestamp) &&
+        (!('muted' in data) || data.muted is bool) &&
+        (!('seekingMentor' in data) || data.seekingMentor is bool);
+    }
+
+    function isValidGroupInvite(data, inviteCode) {
+      return data is map &&
+        data.keys().hasAll(['inviteCode', 'groupId', 'groupName', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['inviteCode', 'groupId', 'groupName', 'createdBy', 'createdAt']) &&
+        data.inviteCode == inviteCode &&
+        isValidId(data.groupId) &&
+        data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 100 &&
+        data.createdBy == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSharedStudy(data, groupId) {
+      return data is map &&
+        data.keys().hasAll(['groupId', 'ownerId', 'authorName', 'title', 'primaryText', 'bigIdea', 'discussionQuestions', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['groupId', 'ownerId', 'authorName', 'title', 'primaryText', 'bigIdea', 'summary', 'discussionQuestions', 'sourceOutlineId', 'createdAt', 'updatedAt']) &&
+        data.groupId == groupId &&
+        data.ownerId == request.auth.uid &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        isValidVerseRef(data.primaryText) &&
+        data.bigIdea is string && data.bigIdea.size() <= 600 &&
+        (!('summary' in data) || (data.summary is string && data.summary.size() <= 3000)) &&
+        data.discussionQuestions is list && data.discussionQuestions.size() <= 10 &&
+        (data.discussionQuestions.size() == 0 || (data.discussionQuestions[0] is string && data.discussionQuestions[0].size() <= 300)) &&
+        (!('sourceOutlineId' in data) || isValidId(data.sourceOutlineId)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGroupNote(data, groupId) {
+      return data is map &&
+        data.keys().hasAll(['groupId', 'ownerId', 'authorName', 'title', 'body', 'discussionQuestions', 'replyCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'groupId',
+          'ownerId',
+          'authorName',
+          'title',
+          'body',
+          'linkedVerseRef',
+          'studyId',
+          'discussionQuestions',
+          'replyCount',
+          'pinned',
+          'hidden',
+          'moderatedReason',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.groupId == groupId &&
+        isValidId(data.ownerId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 4000 &&
+        (!('linkedVerseRef' in data) || isValidVerseRef(data.linkedVerseRef)) &&
+        (!('studyId' in data) || isValidId(data.studyId)) &&
+        data.discussionQuestions is list && data.discussionQuestions.size() <= 6 &&
+        (data.discussionQuestions.size() == 0 || (data.discussionQuestions[0] is string && data.discussionQuestions[0].size() <= 300)) &&
+        data.replyCount is int && data.replyCount >= 0 && data.replyCount <= 5000 &&
+        (!('pinned' in data) || data.pinned is bool) &&
+        (!('hidden' in data) || data.hidden is bool) &&
+        (!('moderatedReason' in data) || (data.moderatedReason is string && data.moderatedReason.size() <= 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGroupNoteReply(data, groupId, noteId) {
+      return data is map &&
+        data.keys().hasAll(['groupId', 'noteId', 'ownerId', 'authorName', 'body', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['groupId', 'noteId', 'ownerId', 'authorName', 'body', 'hidden', 'createdAt', 'updatedAt']) &&
+        data.groupId == groupId &&
+        data.noteId == noteId &&
+        isValidId(data.ownerId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+        (!('hidden' in data) || data.hidden is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSharedPrayer(data, groupId) {
+      return data is map &&
+        data.keys().hasAll(['ownerId', 'authorName', 'groupId', 'title', 'body', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'authorName',
+          'groupId',
+          'title',
+          'body',
+          'linkedVerseRef',
+          'status',
+          'answeredNote',
+          'prayedCount',
+          'hidden',
+          'moderatedReason',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.groupId == groupId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.body is string && data.body.size() <= 4000 &&
+        (!('linkedVerseRef' in data) || isValidVerseRef(data.linkedVerseRef)) &&
+        data.status is string && data.status in ['praying', 'answered', 'archived'] &&
+        (!('answeredNote' in data) || (data.answeredNote is string && data.answeredNote.size() <= 2000)) &&
+        (!('prayedCount' in data) || (data.prayedCount is int && data.prayedCount >= 0 && data.prayedCount <= 10000)) &&
+        (!('hidden' in data) || data.hidden is bool) &&
+        (!('moderatedReason' in data) || (data.moderatedReason is string && data.moderatedReason.size() <= 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrayerTap(data, groupId, prayerId, prayingUid) {
+      return data is map &&
+        data.keys().hasAll(['uid', 'displayName', 'prayerId', 'groupId', 'prayedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'prayerId', 'groupId', 'prayedAt']) &&
+        data.uid == prayingUid &&
+        data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.prayerId == prayerId &&
+        data.groupId == groupId &&
+        data.prayedAt is timestamp;
+    }
+
+    function isValidMentorRequest(data, groupId) {
+      return data is map &&
+        data.keys().hasAll(['groupId', 'requesterUid', 'requesterName', 'focusArea', 'cadence', 'message', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'groupId',
+          'requesterUid',
+          'requesterName',
+          'focusArea',
+          'cadence',
+          'message',
+          'status',
+          'mentorUid',
+          'mentorName',
+          'leaderNote',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.groupId == groupId &&
+        isValidId(data.requesterUid) &&
+        data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120 &&
+        data.focusArea is string && data.focusArea in ['new_to_bible', 'reading_prayer_habits', 'questions_about_faith', 'tough_season'] &&
+        data.cadence is string && data.cadence in ['weekly', 'biweekly', 'as_needed'] &&
+        data.message is string && data.message.size() <= 1500 &&
+        data.status is string && data.status in ['open', 'connected', 'closed'] &&
+        (!('mentorUid' in data) || isValidId(data.mentorUid)) &&
+        (!('mentorName' in data) || (data.mentorName is string && data.mentorName.size() <= 120)) &&
+        (!('leaderNote' in data) || (data.leaderNote is string && data.leaderNote.size() <= 1500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGroupReport(data, groupId) {
+      return data is map &&
+        data.keys().hasAll(['groupId', 'reporterUid', 'reporterName', 'targetType', 'targetId', 'targetSnippet', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'groupId',
+          'reporterUid',
+          'reporterName',
+          'targetType',
+          'targetId',
+          'parentNoteId',
+          'targetAuthorUid',
+          'targetSnippet',
+          'reason',
+          'details',
+          'status',
+          'resolutionNote',
+          'resolvedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.groupId == groupId &&
+        isValidId(data.reporterUid) &&
+        data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 120 &&
+        data.targetType is string && data.targetType in ['prayer', 'note', 'reply'] &&
+        isValidId(data.targetId) &&
+        (!('parentNoteId' in data) || isValidId(data.parentNoteId)) &&
+        (!('targetAuthorUid' in data) || isValidId(data.targetAuthorUid)) &&
+        data.targetSnippet is string && data.targetSnippet.size() <= 300 &&
+        data.reason is string && data.reason in ['spam_off_topic', 'unkind_disrespectful', 'privacy_concern', 'pastoral_safety', 'other'] &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 1000)) &&
+        data.status is string && data.status in ['open', 'resolved', 'dismissed'] &&
+        (!('resolutionNote' in data) || (data.resolutionNote is string && data.resolutionNote.size() <= 500)) &&
+        (!('resolvedBy' in data) || isValidId(data.resolvedBy)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 1. Private User Profile & Subcollections
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && isOwner(uid);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidUser(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isOwner(uid) &&
+        isValidUser(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['preferences', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastReadRef', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['journeyStage', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['journeyStage', 'mode', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['theologicalTradition', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['primaryGoal', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['onboardingCompleted', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['onboardingCompleted', 'journeyStage', 'theologicalTradition', 'primaryGoal', 'mode', 'preferences', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'preferences', 'lastReadRef', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionTier', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['analyticsOptIn', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['vaultEnabled', 'vaultSalt', 'vaultCheck', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['vaultEnabled', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(uid) && isOwner(uid);
+
+      match /highlights/{highlightId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(highlightId) && isOwner(uid);
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(highlightId) &&
+          isOwner(uid) &&
+          isValidHighlight(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(highlightId) &&
+          isOwner(uid) &&
+          isValidHighlight(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['color', 'label', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(uid) && isValidId(highlightId) && isOwner(uid);
+      }
+
+      match /bookmarks/{bookmarkId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(bookmarkId) && isOwner(uid);
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(bookmarkId) &&
+          isOwner(uid) &&
+          isValidBookmark(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(bookmarkId) &&
+          isOwner(uid) &&
+          isValidBookmark(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['label', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(uid) && isValidId(bookmarkId) && isOwner(uid);
+      }
+
+      match /notes/{noteId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(noteId) && isOwner(uid);
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(noteId) &&
+          isOwner(uid) &&
+          isValidNote(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(noteId) &&
+          isOwner(uid) &&
+          isValidNote(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['verseRef', 'title', 'body', 'tags', 'encrypted', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['verseRef', 'title', 'body', 'tags', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'tags', 'encrypted', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'tags', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['body', 'tags', 'encrypted', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['body', 'tags', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(uid) && isValidId(noteId) && isOwner(uid);
+      }
+
+      match /planProgress/{planId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(planId) && isOwner(uid);
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(planId) &&
+          isOwner(uid) &&
+          isValidPlanProgress(incoming(), planId) &&
+          incoming().startedAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(planId) &&
+          isOwner(uid) &&
+          isValidPlanProgress(incoming(), planId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().planId == existing().planId &&
+          incoming().startedAt == existing().startedAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'completed' && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentDay', 'completedDays', 'completedDates', 'status', 'lastCompletedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentDay', 'completedDays', 'completedDates', 'status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentDay', 'completedDays', 'skippedDays', 'adjustedStartDate', 'status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reminderEnabled', 'reminderTime', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(uid) && isValidId(planId) && isOwner(uid);
+      }
+
+      match /lessonProgress/{lessonId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(lessonId) && isOwner(uid);
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(lessonId) &&
+          isOwner(uid) &&
+          isValidLessonProgress(incoming(), lessonId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(lessonId) &&
+          isOwner(uid) &&
+          isValidLessonProgress(incoming(), lessonId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().lessonId == existing().lessonId &&
+          incoming().updatedAt == request.time && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reflectionAnswer', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['checkInChoice', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt', 'reflectionAnswer', 'checkInChoice', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(uid) && isValidId(lessonId) && isOwner(uid);
+      }
+
+      match /studyOutlines/{outlineId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(outlineId) && isOwner(uid);
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(outlineId) &&
+          isOwner(uid) &&
+          isValidStudyOutline(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(outlineId) &&
+          isOwner(uid) &&
+          isValidStudyOutline(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'primaryText', 'bigIdea', 'durationMinutes', 'audience', 'sections', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'primaryText', 'bigIdea', 'durationMinutes', 'audience', 'sections', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['sections', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(uid) && isValidId(outlineId) && isOwner(uid);
+      }
+
+      match /sermons/{sermonId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(sermonId) && isOwner(uid);
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(sermonId) &&
+          isOwner(uid) &&
+          isValidSermon(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(sermonId) &&
+          isOwner(uid) &&
+          isValidSermon(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'subtitle',
+              'seriesTitle',
+              'preachDate',
+              'location',
+              'speakerName',
+              'primaryText',
+              'supportingTexts',
+              'bigIdea',
+              'topics',
+              'status',
+              'blocks',
+              'estimatedMinutes',
+              'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['blocks', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'preachDate', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(uid) && isValidId(sermonId) && isOwner(uid);
+      }
+
+      match /prayers/{prayerId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(prayerId) && isOwner(uid);
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(prayerId) &&
+          isOwner(uid) &&
+          isValidPrayer(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(prayerId) &&
+          isOwner(uid) &&
+          isValidPrayer(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'archived' && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'linkedVerseRef', 'encrypted', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'linkedVerseRef', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'encrypted', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answeredNote', 'answeredAt', 'encrypted', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answeredNote', 'answeredAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'groupId', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(uid) && isValidId(prayerId) && isOwner(uid);
+      }
+
+      match /groupMemberships/{groupId} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(groupId) && isOwner(uid);
+        allow list: if isSignedIn() && isValidId(uid) && isOwner(uid) && existing().uid == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(uid) &&
+          isValidId(groupId) &&
+          isOwner(uid) &&
+          isValidGroupMembership(incoming(), uid, groupId) &&
+          incoming().joinedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(uid));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(uid) && isValidId(groupId) && isOwner(uid);
+      }
+    }
+
+    // 2. Small Groups & Opt-in Shared Content
+    match /groups/{groupId} {
+      allow get: if isSignedIn() && isValidId(groupId) && isGroupMember(groupId);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(groupId) &&
+        isValidGroup(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+      allow update: if isVerifiedUser() &&
+        isValidId(groupId) &&
+        isValidGroup(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isGroupLeader(groupId) && (
+          (incoming().inviteCode == existing().inviteCode && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'guidelines', 'mentoringEnabled', 'updatedAt'])) ||
+          (incoming().inviteCode == existing().inviteCode && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt'])) ||
+          (incoming().inviteCode == existing().inviteCode && incoming().diff(existing()).affectedKeys().hasOnly(['activePlanId', 'activePlanTitle', 'planCurrentDay', 'updatedAt'])) ||
+          (incoming().inviteCode == existing().inviteCode && incoming().diff(existing()).affectedKeys().hasOnly(['activePlanId', 'updatedAt'])) ||
+          (incoming().inviteCode == existing().inviteCode && incoming().diff(existing()).affectedKeys().hasOnly(['planCurrentDay', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['inviteCode', 'updatedAt']) && existsAfter(/databases/$(database)/documents/groupInvites/$(incoming().inviteCode)))
+        );
+      allow delete: if isVerifiedUser() && isValidId(groupId) && isGroupLeader(groupId);
+
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(memberUid) && isGroupMember(groupId);
+        allow list: if isSignedIn() && isValidId(groupId) && isGroupMember(groupId) && existing().groupId == groupId;
+        allow create: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(memberUid) &&
+          isOwner(memberUid) &&
+          isValidGroupMember(incoming(), groupId, memberUid) &&
+          incoming().joinedAt == request.time &&
+          (!('muted' in incoming()) || incoming().muted == false) && (
+            (incoming().role == 'leader' && getAfter(/databases/$(database)/documents/groups/$(groupId)).data.createdBy == request.auth.uid) ||
+            (incoming().role == 'member' && exists(/databases/$(database)/documents/groups/$(groupId)))
+          );
+        allow update: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(memberUid) &&
+          isValidGroupMember(incoming(), groupId, memberUid) &&
+          incoming().uid == existing().uid &&
+          incoming().groupId == existing().groupId &&
+          incoming().joinedAt == existing().joinedAt && (
+            (isGroupLeader(groupId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['role']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['muted']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'muted'])
+            )) ||
+            (isOwner(memberUid) && isGroupMember(groupId) &&
+              incoming().role == existing().role &&
+              incoming().lastActiveAt == request.time && (
+                incoming().diff(existing()).affectedKeys().hasOnly(['completedPlanDays', 'lastActiveAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['notesSharedCount', 'lastActiveAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['prayersTappedCount', 'lastActiveAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['seekingMentor', 'lastActiveAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['lastActiveAt'])
+              ))
+          );
+        allow delete: if isVerifiedUser() && isValidId(groupId) && isValidId(memberUid) && (isOwner(memberUid) || isGroupLeader(groupId));
+      }
+
+      match /sharedStudies/{studyId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(studyId) && isGroupMember(groupId);
+        allow list: if isSignedIn() && isValidId(groupId) && isGroupMember(groupId) && existing().groupId == groupId;
+        allow create: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(studyId) &&
+          isValidSharedStudy(incoming(), groupId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isGroupLeader(groupId);
+        allow update: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(studyId) &&
+          isValidSharedStudy(incoming(), groupId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().groupId == existing().groupId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isGroupLeader(groupId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'primaryText', 'bigIdea', 'summary', 'discussionQuestions', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(groupId) && isValidId(studyId) && isGroupLeader(groupId);
+      }
+
+      match /groupNotes/{noteId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(noteId) && isGroupMember(groupId);
+        allow list: if isSignedIn() && isValidId(groupId) && isGroupMember(groupId) && existing().groupId == groupId;
+        allow create: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(noteId) &&
+          isValidGroupNote(incoming(), groupId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().replyCount == 0 &&
+          (!('hidden' in incoming()) || incoming().hidden == false) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isUnmutedGroupMember(groupId);
+        allow update: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(noteId) &&
+          isValidGroupNote(incoming(), groupId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().groupId == existing().groupId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isGroupMember(groupId) && (
+            (existing().ownerId == request.auth.uid && isUnmutedGroupMember(groupId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'discussionQuestions', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['body', 'discussionQuestions', 'updatedAt'])
+            )) ||
+            (isUnmutedGroupMember(groupId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['replyCount', 'updatedAt']) &&
+              incoming().replyCount == existing().replyCount + 1) ||
+            (isGroupLeader(groupId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['hidden', 'moderatedReason', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['hidden', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+            ))
+          );
+        allow delete: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(noteId) &&
+          isGroupMember(groupId) &&
+          (existing().ownerId == request.auth.uid || isGroupLeader(groupId));
+
+        match /replies/{replyId} {
+          allow get: if isSignedIn() && isValidId(groupId) && isValidId(noteId) && isValidId(replyId) && isGroupMember(groupId);
+          allow list: if isSignedIn() && isValidId(groupId) && isValidId(noteId) && isGroupMember(groupId) && existing().groupId == groupId && existing().noteId == noteId;
+          allow create: if isVerifiedUser() &&
+            isValidId(groupId) &&
+            isValidId(noteId) &&
+            isValidId(replyId) &&
+            isValidGroupNoteReply(incoming(), groupId, noteId) &&
+            incoming().ownerId == request.auth.uid &&
+            (!('hidden' in incoming()) || incoming().hidden == false) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            isUnmutedGroupMember(groupId);
+          allow update: if isVerifiedUser() &&
+            isValidId(groupId) &&
+            isValidId(noteId) &&
+            isValidId(replyId) &&
+            isValidGroupNoteReply(incoming(), groupId, noteId) &&
+            incoming().ownerId == existing().ownerId &&
+            incoming().groupId == existing().groupId &&
+            incoming().noteId == existing().noteId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            isGroupLeader(groupId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['hidden', 'updatedAt']);
+          allow delete: if isVerifiedUser() &&
+            isValidId(groupId) &&
+            isValidId(noteId) &&
+            isValidId(replyId) &&
+            isGroupMember(groupId) &&
+            (existing().ownerId == request.auth.uid || isGroupLeader(groupId));
+        }
+      }
+
+      match /sharedPrayers/{prayerId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(prayerId) && isGroupMember(groupId);
+        allow list: if isSignedIn() && isValidId(groupId) && isGroupMember(groupId) && existing().groupId == groupId;
+        allow create: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(prayerId) &&
+          isValidSharedPrayer(incoming(), groupId) &&
+          incoming().ownerId == request.auth.uid &&
+          (!('prayedCount' in incoming()) || incoming().prayedCount == 0) &&
+          (!('hidden' in incoming()) || incoming().hidden == false) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isUnmutedGroupMember(groupId);
+        allow update: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(prayerId) &&
+          isValidSharedPrayer(incoming(), groupId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().groupId == existing().groupId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isGroupMember(groupId) && (
+            (existing().status != 'archived' && existing().ownerId == request.auth.uid && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answeredNote', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['prayedCount', 'updatedAt']) && (
+              ((!('prayedCount' in existing()) && incoming().prayedCount == 1) ||
+                ('prayedCount' in existing() && incoming().prayedCount == existing().prayedCount + 1)) &&
+              existsAfter(/databases/$(database)/documents/groups/$(groupId)/sharedPrayers/$(prayerId)/prayedBy/$(request.auth.uid))
+            ) || (
+              'prayedCount' in existing() &&
+              incoming().prayedCount == existing().prayedCount - 1 &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['prayedCount', 'updatedAt']) &&
+              !existsAfter(/databases/$(database)/documents/groups/$(groupId)/sharedPrayers/$(prayerId)/prayedBy/$(request.auth.uid))
+            )) ||
+            (isGroupLeader(groupId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['hidden', 'moderatedReason', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['hidden', 'updatedAt'])
+            ))
+          );
+        allow delete: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(prayerId) &&
+          isGroupMember(groupId) &&
+          (existing().ownerId == request.auth.uid || isGroupLeader(groupId));
+
+        match /prayedBy/{prayingUid} {
+          allow get: if isSignedIn() && isValidId(groupId) && isValidId(prayerId) && isValidId(prayingUid) && isGroupMember(groupId);
+          allow list: if isSignedIn() && isValidId(groupId) && isValidId(prayerId) && isGroupMember(groupId) && existing().groupId == groupId && existing().prayerId == prayerId;
+          allow create: if isVerifiedUser() &&
+            isValidId(groupId) &&
+            isValidId(prayerId) &&
+            isValidId(prayingUid) &&
+            isOwner(prayingUid) &&
+            isValidPrayerTap(incoming(), groupId, prayerId, prayingUid) &&
+            incoming().prayedAt == request.time &&
+            isGroupMember(groupId);
+          allow update: if false;
+          allow delete: if isVerifiedUser() &&
+            isValidId(groupId) &&
+            isValidId(prayerId) &&
+            isValidId(prayingUid) &&
+            isOwner(prayingUid) &&
+            isGroupMember(groupId);
+        }
+      }
+
+      match /mentorRequests/{requestId} {
+        allow get: if isSignedIn() &&
+          isValidId(groupId) &&
+          isValidId(requestId) &&
+          isGroupMember(groupId) &&
+          (existing().requesterUid == request.auth.uid || isGroupLeader(groupId));
+        allow list: if isSignedIn() &&
+          isValidId(groupId) &&
+          isGroupMember(groupId) &&
+          existing().groupId == groupId &&
+          (existing().requesterUid == request.auth.uid || isGroupLeader(groupId));
+        allow create: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(requestId) &&
+          isValidMentorRequest(incoming(), groupId) &&
+          incoming().requesterUid == request.auth.uid &&
+          incoming().status == 'open' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isGroupMember(groupId);
+        allow update: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(requestId) &&
+          isValidMentorRequest(incoming(), groupId) &&
+          incoming().groupId == existing().groupId &&
+          incoming().requesterUid == existing().requesterUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'closed' && (
+            (isGroupLeader(groupId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'mentorUid', 'mentorName', 'leaderNote', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )) ||
+            (existing().requesterUid == request.auth.uid && isGroupMember(groupId) && (
+              (incoming().status == 'closed' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['message', 'cadence', 'updatedAt'])
+            ))
+          );
+        allow delete: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(requestId) &&
+          isGroupMember(groupId) &&
+          (existing().requesterUid == request.auth.uid || isGroupLeader(groupId));
+      }
+
+      match /reports/{reportId} {
+        allow get: if isSignedIn() &&
+          isValidId(groupId) &&
+          isValidId(reportId) &&
+          isGroupMember(groupId) &&
+          (existing().reporterUid == request.auth.uid || isGroupLeader(groupId));
+        allow list: if isSignedIn() &&
+          isValidId(groupId) &&
+          isGroupMember(groupId) &&
+          existing().groupId == groupId &&
+          (existing().reporterUid == request.auth.uid || isGroupLeader(groupId));
+        allow create: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(reportId) &&
+          isValidGroupReport(incoming(), groupId) &&
+          incoming().reporterUid == request.auth.uid &&
+          incoming().status == 'open' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isGroupMember(groupId);
+        allow update: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(reportId) &&
+          isValidGroupReport(incoming(), groupId) &&
+          incoming().groupId == existing().groupId &&
+          incoming().reporterUid == existing().reporterUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'dismissed' &&
+          isGroupLeader(groupId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'resolvedBy', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(groupId) && isValidId(reportId) && isGroupLeader(groupId);
+      }
+    }
+
+    // 3. Direct-lookup Group Invites (no listing)
+    match /groupInvites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidInviteCode(inviteCode) &&
+        isValidGroupInvite(incoming(), inviteCode) &&
+        incoming().createdAt == request.time && (
+          getAfter(/databases/$(database)/documents/groups/$(incoming().groupId)).data.createdBy == request.auth.uid ||
+          isGroupLeader(incoming().groupId)
+        );
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidInviteCode(inviteCode) && (
+        existing().createdBy == request.auth.uid ||
+        isGroupLeader(existing().groupId)
+      );
+    }
+  }
+}

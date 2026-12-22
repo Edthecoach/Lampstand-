@@ -1,0 +1,470 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Private user account profile, active mode, and reading preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "mode": { "type": "string", "enum": ["explore", "study", "preach"] },
+        "preferences": { "type": "object", "description": "Theme, fontSize, lineSpacing, translations, showVerseNumbers, textScale, highContrast." },
+        "onboardingCompleted": { "type": "boolean" },
+        "journeyStage": { "type": "string", "enum": ["new_to_bible", "growing_in_faith", "teach_or_lead", "preach_regularly"] },
+        "theologicalTradition": {
+          "type": "string",
+          "enum": [
+            "no_preference",
+            "non_denominational",
+            "reformed",
+            "wesleyan_methodist",
+            "baptist",
+            "anglican_liturgical",
+            "pentecostal_charismatic",
+            "catholic",
+            "orthodox",
+            "anabaptist"
+          ]
+        },
+        "primaryGoal": { "type": "string", "enum": ["daily_reading", "learn_basics", "prepare_lessons", "prepare_sermons"] },
+        "lastReadRef": { "type": "object", "description": "Last viewed VerseRef." },
+        "subscriptionTier": { "type": "string", "enum": ["free", "pro"] },
+        "analyticsOptIn": { "type": "boolean", "description": "Opt-in privacy-respecting usage stats (defaults false)." },
+        "vaultEnabled": { "type": "boolean", "description": "Whether client-side AES-256-GCM encryption is enabled for private prayers and notes." },
+        "vaultSalt": { "type": "string", "maxLength": 128, "description": "Base64 PBKDF2 salt for deriving the user's client-side vault key." },
+        "vaultCheck": { "type": "string", "maxLength": 500, "description": "Encrypted sentinel string verifying passphrase correctness client-side." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "mode", "preferences", "createdAt", "updatedAt"]
+    },
+    "Highlight": {
+      "title": "Highlight",
+      "description": "Private verse highlight anchored to a canonical VerseRef.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "verseRef": { "type": "object", "description": "Canonical bookId, chapter, verseStart, optional verseEnd and translationId." },
+        "color": { "type": "string", "enum": ["amber", "sage", "sky", "rose", "lavender"] },
+        "label": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "verseRef", "color", "createdAt", "updatedAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Private verse bookmark anchored to a canonical VerseRef.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "verseRef": { "type": "object", "description": "Canonical bookId, chapter, verseStart, optional verseEnd and translationId." },
+        "label": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "verseRef", "createdAt", "updatedAt"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "Private-by-default verse-anchored study note.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "verseRef": { "type": "object", "description": "Canonical VerseRef this note is anchored to." },
+        "title": { "type": "string", "maxLength": 600 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "tags": { "type": "array", "description": "Bounded list of up to 10 short topic tags." },
+        "visibility": { "type": "string", "enum": ["private", "group"] },
+        "sharedGroupId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "encrypted": { "type": "boolean", "description": "True when title/body are client-side AES-256-GCM ciphertext." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "verseRef", "body", "tags", "visibility", "createdAt", "updatedAt"]
+    },
+    "PlanProgress": {
+      "title": "PlanProgress",
+      "description": "Private user progress on a reading plan.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "currentDay": { "type": "number" },
+        "completedDays": { "type": "array", "description": "Bounded list of completed day numbers (max 366)." },
+        "skippedDays": { "type": "array", "description": "Bounded list of gently skipped day numbers during catch-up (max 366)." },
+        "completedDates": { "type": "array", "description": "Bounded list of YYYY-MM-DD dates when reading occurred for gentle streak tracking (max 366)." },
+        "adjustedStartDate": { "type": "string", "maxLength": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "reminderEnabled": { "type": "boolean" },
+        "reminderTime": { "type": "string", "maxLength": 8, "pattern": "^[0-2][0-9]:[0-5][0-9]$" },
+        "status": { "type": "string", "enum": ["active", "paused", "completed"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "lastCompletedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "planId", "currentDay", "completedDays", "status", "startedAt", "updatedAt"]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Private user progress, reflection note, and check-in choice for a Start Here lesson.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lessonId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "completed": { "type": "boolean" },
+        "reflectionAnswer": { "type": "string", "maxLength": 2000 },
+        "checkInChoice": { "type": "string", "maxLength": 120 },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "lessonId", "completed", "updatedAt"]
+    },
+    "StudyOutline": {
+      "title": "StudyOutline",
+      "description": "Private small-group study outline and printable lesson handout anchored to Scripture.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "subtitle": { "type": "string", "maxLength": 180 },
+        "primaryText": { "type": "object", "description": "Canonical VerseRef anchored to the primary study passage." },
+        "bigIdea": { "type": "string", "maxLength": 600 },
+        "durationMinutes": { "type": "number" },
+        "audience": { "type": "string", "maxLength": 80 },
+        "sections": { "type": "array", "description": "Bounded list of up to 15 ordered study outline sections." },
+        "visibility": { "type": "string", "enum": ["private", "group"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "primaryText", "bigIdea", "durationMinutes", "audience", "sections", "visibility", "createdAt", "updatedAt"]
+    },
+    "Sermon": {
+      "title": "Sermon",
+      "description": "Private-by-default sermon manuscript, metadata, and archive record anchored to Scripture.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seriesId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seriesTitle": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "preachDate": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "location": { "type": "string", "maxLength": 120 },
+        "speakerName": { "type": "string", "maxLength": 120 },
+        "primaryText": { "type": "object", "description": "Canonical VerseRef anchored to the primary preaching text." },
+        "supportingTexts": { "type": "array", "description": "Bounded list of up to 12 supporting VerseRef passages." },
+        "bigIdea": { "type": "string", "maxLength": 600 },
+        "topics": { "type": "array", "description": "Bounded list of up to 10 short topic tags for archive search." },
+        "status": { "type": "string", "enum": ["idea", "outlining", "drafting", "ready", "preached"] },
+        "blocks": { "type": "array", "description": "Bounded list of up to 60 ordered sermon manuscript blocks." },
+        "estimatedMinutes": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["private", "group"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "primaryText", "supportingTexts", "bigIdea", "topics", "status", "blocks", "visibility", "createdAt", "updatedAt"]
+    },
+    "Prayer": {
+      "title": "Prayer",
+      "description": "Private-by-default personal prayer entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "body": { "type": "string", "maxLength": 8000 },
+        "linkedVerseRef": { "type": "object" },
+        "status": { "type": "string", "enum": ["praying", "answered", "archived"] },
+        "answeredNote": { "type": "string", "maxLength": 4000 },
+        "answeredAt": { "type": "string", "format": "date-time" },
+        "visibility": { "type": "string", "enum": ["private", "group"] },
+        "groupId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "encrypted": { "type": "boolean", "description": "True when title/body/answeredNote are client-side AES-256-GCM ciphertext." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "body", "status", "visibility", "createdAt", "updatedAt"]
+    },
+    "GroupMembership": {
+      "title": "GroupMembership",
+      "description": "Private user-side index of groups the user has joined.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["leader", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "groupId", "groupName", "role", "joinedAt"]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "Private invite-only small study or prayer group with subcollection-backed membership.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 500 },
+        "guidelines": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^[A-Z0-9_\\-]+$" },
+        "activePlanId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activePlanTitle": { "type": "string", "maxLength": 120 },
+        "planCurrentDay": { "type": "number" },
+        "mentoringEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "createdBy", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Membership record under a group controlling access, participation counts, and moderation state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["leader", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "completedPlanDays": { "type": "number" },
+        "notesSharedCount": { "type": "number" },
+        "prayersTappedCount": { "type": "number" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "muted": { "type": "boolean" },
+        "seekingMentor": { "type": "boolean" }
+      },
+      "required": ["uid", "groupId", "displayName", "role", "joinedAt"]
+    },
+    "GroupInvite": {
+      "title": "GroupInvite",
+      "description": "Exact-code invite pointer for joining a group without exposing group listings.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^[A-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteCode", "groupId", "groupName", "createdBy", "createdAt"]
+    },
+    "SharedStudy": {
+      "title": "SharedStudy",
+      "description": "Leader-shared Bible study anchored to a canonical VerseRef with discussion questions.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "primaryText": { "type": "object" },
+        "bigIdea": { "type": "string", "maxLength": 600 },
+        "summary": { "type": "string", "maxLength": 3000 },
+        "discussionQuestions": { "type": "array", "description": "Bounded list of up to 10 discussion questions." },
+        "sourceOutlineId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "ownerId", "authorName", "title", "primaryText", "bigIdea", "discussionQuestions", "createdAt", "updatedAt"]
+    },
+    "GroupNote": {
+      "title": "GroupNote",
+      "description": "Opt-in group discussion note with optional VerseRef and discussion questions.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "linkedVerseRef": { "type": "object" },
+        "studyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "discussionQuestions": { "type": "array", "description": "Bounded list of up to 6 discussion questions." },
+        "replyCount": { "type": "number" },
+        "pinned": { "type": "boolean" },
+        "hidden": { "type": "boolean" },
+        "moderatedReason": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "ownerId", "authorName", "title", "body", "discussionQuestions", "replyCount", "createdAt", "updatedAt"]
+    },
+    "GroupNoteReply": {
+      "title": "GroupNoteReply",
+      "description": "Member reply inside a group discussion note thread.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "noteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "hidden": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "noteId", "ownerId", "authorName", "body", "createdAt", "updatedAt"]
+    },
+    "SharedPrayer": {
+      "title": "SharedPrayer",
+      "description": "Opt-in prayer explicitly shared into a group with I prayed counter.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "linkedVerseRef": { "type": "object" },
+        "status": { "type": "string", "enum": ["praying", "answered", "archived"] },
+        "answeredNote": { "type": "string", "maxLength": 2000 },
+        "prayedCount": { "type": "number" },
+        "hidden": { "type": "boolean" },
+        "moderatedReason": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "authorName", "groupId", "title", "body", "status", "createdAt", "updatedAt"]
+    },
+    "PrayerTap": {
+      "title": "PrayerTap",
+      "description": "Idempotent record that a group member tapped I prayed on a shared prayer.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "prayerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prayedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "prayerId", "groupId", "prayedAt"]
+    },
+    "MentorRequest": {
+      "title": "MentorRequest",
+      "description": "Private 1-on-1 request connecting a new believer or member with a group leader.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "focusArea": { "type": "string", "enum": ["new_to_bible", "reading_prayer_habits", "questions_about_faith", "tough_season"] },
+        "cadence": { "type": "string", "enum": ["weekly", "biweekly", "as_needed"] },
+        "message": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "connected", "closed"] },
+        "mentorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mentorName": { "type": "string", "maxLength": 120 },
+        "leaderNote": { "type": "string", "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "requesterUid", "requesterName", "focusArea", "cadence", "message", "status", "createdAt", "updatedAt"]
+    },
+    "GroupReport": {
+      "title": "GroupReport",
+      "description": "Private moderation report visible only to the reporter and group leaders.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetType": { "type": "string", "enum": ["prayer", "note", "reply"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentNoteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetAuthorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetSnippet": { "type": "string", "maxLength": 300 },
+        "reason": { "type": "string", "enum": ["spam_off_topic", "unkind_disrespectful", "privacy_concern", "pastoral_safety", "other"] },
+        "details": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "resolutionNote": { "type": "string", "maxLength": 500 },
+        "resolvedBy": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "reporterUid", "reporterName", "targetType", "targetId", "targetSnippet", "reason", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user profile and preferences document."
+    },
+    "/users/{uid}/highlights/{highlightId}": {
+      "schema": { "$ref": "#/entities/Highlight" },
+      "description": "Private verse highlights owned by the user."
+    },
+    "/users/{uid}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Private verse bookmarks owned by the user."
+    },
+    "/users/{uid}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "Private-by-default verse-anchored study notes owned by the user."
+    },
+    "/users/{uid}/planProgress/{planId}": {
+      "schema": { "$ref": "#/entities/PlanProgress" },
+      "description": "Private reading plan completion state."
+    },
+    "/users/{uid}/lessonProgress/{lessonId}": {
+      "schema": { "$ref": "#/entities/LessonProgress" },
+      "description": "Private Start Here lesson completion, reflection, and check-in state."
+    },
+    "/users/{uid}/studyOutlines/{outlineId}": {
+      "schema": { "$ref": "#/entities/StudyOutline" },
+      "description": "Private small-group study outlines and lesson handouts owned by the user."
+    },
+    "/users/{uid}/sermons/{sermonId}": {
+      "schema": { "$ref": "#/entities/Sermon" },
+      "description": "Private-by-default sermon manuscripts and archive records owned by the user."
+    },
+    "/users/{uid}/prayers/{prayerId}": {
+      "schema": { "$ref": "#/entities/Prayer" },
+      "description": "Private-by-default personal prayer journal entries."
+    },
+    "/users/{uid}/groupMemberships/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupMembership" },
+      "description": "Private user-side index of joined groups."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Group" },
+      "description": "Small group metadata readable only by verified group members."
+    },
+    "/groups/{groupId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Authoritative group membership, participation counters, and moderation state."
+    },
+    "/groupInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/GroupInvite" },
+      "description": "Direct lookup doc for invite codes (no list access)."
+    },
+    "/groups/{groupId}/sharedStudies/{studyId}": {
+      "schema": { "$ref": "#/entities/SharedStudy" },
+      "description": "Leader-shared studies and discussion guides for the group."
+    },
+    "/groups/{groupId}/groupNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/GroupNote" },
+      "description": "Opt-in shared group notes and discussion prompts."
+    },
+    "/groups/{groupId}/groupNotes/{noteId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/GroupNoteReply" },
+      "description": "Member replies to a group discussion note."
+    },
+    "/groups/{groupId}/sharedPrayers/{prayerId}": {
+      "schema": { "$ref": "#/entities/SharedPrayer" },
+      "description": "Opt-in shared group prayers."
+    },
+    "/groups/{groupId}/sharedPrayers/{prayerId}/prayedBy/{prayingUid}": {
+      "schema": { "$ref": "#/entities/PrayerTap" },
+      "description": "Per-member I prayed taps on a shared group prayer."
+    },
+    "/groups/{groupId}/mentorRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/MentorRequest" },
+      "description": "Private mentor pairing requests visible only to the requester and group leaders."
+    },
+    "/groups/{groupId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/GroupReport" },
+      "description": "Private content moderation reports visible only to the reporter and group leaders."
+    }
+  }
+}

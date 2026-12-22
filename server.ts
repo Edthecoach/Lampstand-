@@ -1,0 +1,701 @@
+import 'dotenv/config';
+import express, { type Request, type Response } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { GoogleGenAI } from '@google/genai';
+import { createServer as createViteServer } from 'vite';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+// Valid canonical 66-book USFM IDs used throughout Lampstand
+const VALID_BOOK_IDS = new Set([
+  'GEN', 'EXO', 'LEV', 'NUM', 'DEU', 'JOS', 'JDG', 'RUT', '1SA', '2SA',
+  '1KI', '2KI', '1CH', '2CH', 'EZR', 'NEH', 'EST', 'JOB', 'PSA', 'PRO',
+  'ECC', 'SNG', 'ISA', 'JER', 'LAM', 'EZK', 'DAN', 'HOS', 'JOL', 'AMO',
+  'OBA', 'JON', 'MIC', 'NAM', 'HAB', 'ZEP', 'HAG', 'ZEC', 'MAL', 'MAT',
+  'MRK', 'LUK', 'JHN', 'ACT', 'ROM', '1CO', '2CO', 'GAL', 'EPH', 'PHP',
+  'COL', '1TH', '2TH', '1TI', '2TI', 'TIT', 'PHM', 'HEB', 'JAS', '1PE',
+  '2PE', '1JN', '2JN', '3JN', 'JUD', 'REV',
+]);
+
+const VALID_MODES = new Set(['explore', 'study', 'preach']);
+const VALID_TRADITIONS = new Set([
+  'no_preference',
+  'non_denominational',
+  'reformed',
+  'wesleyan_methodist',
+  'baptist',
+  'anglican_liturgical',
+  'pentecostal_charismatic',
+  'catholic',
+  'orthodox',
+  'anabaptist',
+]);
+
+// Server-side crisis / pastoral-care safety patterns (defense-in-depth)
+const CRISIS_PATTERNS: RegExp[] = [
+  /\b(kill myself|end my life|commit suicide|suicidal|want to die|wish i were dead|don'?t want to live|better off dead)\b/i,
+  /\b(self[- ]?harm|cut myself|cutting myself|hurt myself|overdose)\b/i,
+  /\b(he hits me|she hits me|abusing me|domestic violence|sexual assault|raped|unsafe at home|physically abused)\b/i,
+];
+
+const PASTORAL_CARE_PATTERNS: RegExp[] = [
+  /\b(depress(ed|ion)|panic attack|severe anxiety|grief|grieving|lost my (spouse|wife|husband|child|mom|dad|parent|baby)|miscarriage)\b/i,
+  /\b(divorce|affair|unfaithful|marriage is falling apart|addict(ed|ion)|alcoholism|pornography|shame|unforgivable sin)\b/i,
+  /\b(feel abandoned by god|god hates me|losing my faith|spiritual abuse|toxic church|burnout|so lonely)\b/i,
+];
+
+function detectServerSafety(text: string): 'none' | 'pastoral_care' | 'crisis' {
+  if (CRISIS_PATTERNS.some((rx) => rx.test(text))) return 'crisis';
+  if (PASTORAL_CARE_PATTERNS.some((rx) => rx.test(text))) return 'pastoral_care';
+  return 'none';
+}
+
+interface RawCitation {
+  bookId?: unknown;
+  chapter?: unknown;
+  verseStart?: unknown;
+  verseEnd?: unknown;
+  note?: unknown;
+}
+
+interface CleanCitation {
+  bookId: string;
+  chapter: number;
+  verseStart: number;
+  verseEnd?: number;
+  note: string;
+}
+
+function sanitizeCitations(rawList: unknown): CleanCitation[] {
+  if (!Array.isArray(rawList)) return [];
+  const results: CleanCitation[] = [];
+  const seen = new Set<string>();
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as RawCitation;
+    const bookId = typeof raw.bookId === 'string' ? raw.bookId.trim().toUpperCase() : '';
+    const chapter = Number(raw.chapter);
+    const verseStart = Number(raw.verseStart);
+    const verseEndNum = raw.verseEnd !== undefined && raw.verseEnd !== null ? Number(raw.verseEnd) : undefined;
+    const note = typeof raw.note === 'string' ? raw.note.trim().slice(0, 260) : '';
+
+    if (!VALID_BOOK_IDS.has(bookId)) continue;
+    if (!Number.isInteger(chapter) || chapter < 1 || chapter > 150) continue;
+    if (!Number.isInteger(verseStart) || verseStart < 1 || verseStart > 176) continue;
+
+    let verseEnd: number | undefined;
+    if (
+      verseEndNum !== undefined &&
+      Number.isInteger(verseEndNum) &&
+      verseEndNum >= verseStart &&
+      verseEndNum <= Math.min(176, verseStart + 25)
+    ) {
+      verseEnd = verseEndNum > verseStart ? verseEndNum : undefined;
+    }
+
+    const key = `${bookId}:${chapter}:${verseStart}-${verseEnd ?? verseStart}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    results.push({
+      bookId,
+      chapter,
+      verseStart,
+      ...(verseEnd ? { verseEnd } : {}),
+      note: note || 'Referenced in this study answer.',
+    });
+
+    if (results.length >= 6) break;
+  }
+
+  return results;
+}
+
+function buildSystemInstruction(mode: string, tradition: string): string {
+  const modeGuidance =
+    mode === 'preach'
+      ? 'MODE = PREACH (experienced pastor/preacher): Offer clear exegetical insight, the passage’s big idea, structural movement, theological tension, and pastoral/homiletical application angles—still concise, calm, and clear.'
+      : mode === 'study'
+        ? 'MODE = STUDY (intermediate student/group leader): Offer thoughtful literary and historical context, flow of argument, cross-Scripture connections, and accessible explanations of key Greek/Hebrew ideas.'
+        : 'MODE = EXPLORE (beginner/new to the Bible): Use warm, everyday plain language. Keep paragraphs short and approachable. Avoid seminary jargon—or explain any biblical term simply.';
+
+  return [
+    'You are the calm, trustworthy Bible study assistant inside Lampstand.',
+    modeGuidance,
+    `User’s optional tradition filter: ${tradition} (use only to be aware of background terminology; NEVER bias or push one denomination over others).`,
+    '',
+    'NON-NEGOTIABLE RULES:',
+    '1. NEVER quote, transcribe, or fabricate verbatim Bible verse text inside answerParagraphs, keyTakeaways, viewpoints, or discussionQuestions. Lampstand ALWAYS renders verbatim Scripture directly from its public-domain data layer using your structured citations array. Refer to passages by book/chapter/verse and summarize in plain language.',
+    '2. ALWAYS include at least 1–4 specific, accurate Scripture citations in the `citations` array using canonical 3-character USFM bookIds (e.g. GEN, EXO, PSA, PRO, ISA, MAT, MRK, LUK, JHN, ACT, ROM, 1CO, 2CO, GAL, EPH, PHP, COL, HEB, JAS, 1PE, 1JN, REV).',
+    '3. Whenever relevant to the user’s question, prioritize citing exact verses from Lampstand’s currently loaded starter chapters so the reader can see verbatim verse cards immediately: GEN 1:1-10, PSA 1:1-6, PSA 23:1-6, PSA 46:1-11, PSA 100:1-5, PSA 121:1-8, MAT 5:1-16, JHN 1:1-14, JHN 3:1-21, ROM 8:1-17, 1CO 13:1-13, PHP 4:1-13. You may also cite any other canonical chapter/verse accurately when needed.',
+    '4. DISPUTED DOCTRINAL TOPICS: If the question touches a topic where faithful Christians genuinely disagree (e.g., baptism, communion/Eucharist, predestination & free will, spiritual gifts, end times/eschatology, creation timeline, church governance, women in ministry, eternal security, Sabbath), set `isDisputedTopic: true`, name the topic in `disputedTopicLabel`, state what Christians hold in common in `sharedGround`, and present 2–4 major viewpoints fairly in `viewpoints` with explicit tradition labels (e.g., Reformed, Wesleyan/Arminian, Catholic, Eastern Orthodox, Baptist, Anglican, Pentecostal/Charismatic, Anabaptist). Never push or endorse one viewpoint.',
+    '5. PASTORAL CARE & CRISIS SAFETY: If the user shares deep grief, emotional distress, marital crisis, addiction, abuse, spiritual trauma, or suicidal thoughts, set `safetyCategory` to "crisis" (for self-harm/suicide/abuse/imminent danger) or "pastoral_care" (for heavy personal pain/counseling needs), and write a warm, humble `pastoralEncouragement` inviting them to speak with a local pastor, trusted friend, or licensed counselor.',
+    '6. Keep tone calm, respectful, clear, and concise (typically 2–4 well-crafted paragraphs). Return strictly valid JSON matching the requested schema.',
+  ].join('\n');
+}
+
+const ASK_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: {
+      type: 'string',
+      description: 'Short, calm plain-language title summarizing the answer (4 to 10 words).',
+    },
+    answerParagraphs: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        '2 to 4 clear plain-language paragraphs answering the question without quoting verbatim verse text.',
+    },
+    keyTakeaways: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Optional 2 to 3 short takeaways when helpful.',
+    },
+    citations: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          bookId: {
+            type: 'string',
+            description: '3-character canonical USFM book ID such as GEN, PSA, MAT, JHN, ROM, 1CO, PHP.',
+          },
+          chapter: { type: 'integer' },
+          verseStart: { type: 'integer' },
+          verseEnd: { type: 'integer' },
+          note: {
+            type: 'string',
+            description: 'Brief 1-sentence reason why this passage speaks to the question.',
+          },
+        },
+        required: ['bookId', 'chapter', 'verseStart', 'note'],
+      },
+      description: '1 to 5 specific Scripture citations that Lampstand will render verbatim from its data layer.',
+    },
+    isDisputedTopic: {
+      type: 'boolean',
+      description: 'True if major Christian traditions hold differing views on this topic.',
+    },
+    disputedTopicLabel: {
+      type: 'string',
+      description: 'Short label for the doctrinal topic when isDisputedTopic is true.',
+    },
+    sharedGround: {
+      type: 'string',
+      description: 'What major Christian traditions still agree on regarding this topic.',
+    },
+    viewpoints: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          tradition: {
+            type: 'string',
+            description: 'Tradition label, e.g. Reformed, Wesleyan / Arminian, Catholic, Orthodox, Baptist, Pentecostal.',
+          },
+          summary: {
+            type: 'string',
+            description: 'Fair, charitable 1 to 2 sentence explanation of this viewpoint without quoting Scripture verbatim.',
+          },
+          citations: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                bookId: { type: 'string' },
+                chapter: { type: 'integer' },
+                verseStart: { type: 'integer' },
+                verseEnd: { type: 'integer' },
+                note: { type: 'string' },
+              },
+              required: ['bookId', 'chapter', 'verseStart', 'note'],
+            },
+          },
+        },
+        required: ['tradition', 'summary', 'citations'],
+      },
+    },
+    discussionQuestions: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Include 3 to 5 thoughtful discussion questions when asked for discussion questions or group study.',
+    },
+    safetyCategory: {
+      type: 'string',
+      enum: ['none', 'pastoral_care', 'crisis'],
+    },
+    pastoralEncouragement: {
+      type: 'string',
+      description: 'Warm, grounded encouragement to talk with a pastor or counselor when safetyCategory is not none.',
+    },
+    followUpPrompts: {
+      type: 'array',
+      items: { type: 'string' },
+      description: '2 to 3 short natural next questions the user might ask.',
+    },
+  },
+  required: ['title', 'answerParagraphs', 'citations', 'isDisputedTopic', 'safetyCategory'],
+};
+
+async function callGeminiWithRetry(
+  ai: GoogleGenAI,
+  input: string,
+  systemInstruction: string
+): Promise<string> {
+  const maxAttempts = 2;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input,
+        system_instruction: systemInstruction,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: ASK_RESPONSE_SCHEMA,
+        },
+      });
+      const text = interaction.output_text?.trim();
+      if (!text) {
+        throw new Error('Empty response received from Gemini API.');
+      }
+      return text;
+    } catch (err) {
+      lastError = err;
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status)
+          : 0;
+      const retryable = status === 500 || status === 502 || status === 503 || status === 504;
+      if (!retryable || attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
+    }
+  }
+
+  throw lastError;
+}
+
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+const RATE_LIMIT_MAX_REQUESTS = 30;
+const askRateMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkAskRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = askRateMap.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    if (askRateMap.size > 500) {
+      for (const [k, v] of askRateMap.entries()) {
+        if (now >= v.resetAt) askRateMap.delete(k);
+      }
+    }
+    askRateMap.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= RATE_LIMIT_MAX_REQUESTS) return false;
+  entry.count += 1;
+  return true;
+}
+
+async function startServer() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+  app.use(express.json({ limit: '64kb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
+
+  app.get('/api/billing/status', (_req: Request, res: Response) => {
+    const configured = Boolean(
+      process.env.STRIPE_SECRET_KEY &&
+        (process.env.STRIPE_PRICE_ID_MONTHLY || process.env.STRIPE_PRICE_ID_ANNUAL)
+    );
+    res.json({
+      configured,
+      mode: configured ? 'stripe' : 'placeholder',
+      plans: {
+        free: { priceCents: 0, askDailyLimit: 5 },
+        proMonthly: { priceCents: 700, interval: 'month' },
+        proAnnual: { priceCents: 5900, interval: 'year' },
+      },
+    });
+  });
+
+  app.post('/api/billing/checkout', (req: Request, res: Response) => {
+    const body = req.body as Record<string, unknown> | undefined;
+    const interval = body?.interval === 'monthly' ? 'monthly' : 'annual';
+    const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+    const priceId =
+      interval === 'monthly'
+        ? process.env.STRIPE_PRICE_ID_MONTHLY?.trim()
+        : process.env.STRIPE_PRICE_ID_ANNUAL?.trim();
+
+    if (!secretKey || !priceId) {
+      res.json({
+        configured: false,
+        mode: 'placeholder',
+        interval,
+        message:
+          'Stripe checkout is currently in placeholder mode. Add STRIPE_SECRET_KEY and STRIPE_PRICE_ID_MONTHLY / STRIPE_PRICE_ID_ANNUAL to your server environment variables to enable live checkout sessions.',
+      });
+      return;
+    }
+
+    // Production hook: replace this placeholder response with stripe.checkout.sessions.create(...)
+    // using the server-side `secretKey` and `priceId` plus a verified Stripe webhook to update user tier.
+    res.json({
+      configured: false,
+      mode: 'placeholder',
+      interval,
+      message:
+        'Stripe environment variables detected. Wire the official `stripe` SDK checkout session creation and webhook handler in server.ts before launching live billing.',
+    });
+  });
+
+  app.post('/api/ask', async (req: Request, res: Response) => {
+    const clientKey = req.ip || 'unknown';
+    if (!checkAskRateLimit(clientKey)) {
+      res.status(429).json({
+        error: 'You have asked several questions in a row. Please pause for a few minutes and try again.',
+      });
+      return;
+    }
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid request payload.' });
+      return;
+    }
+
+    const rawQuestion = typeof body.question === 'string' ? body.question.trim() : '';
+    if (!rawQuestion || rawQuestion.length > 1200) {
+      res.status(400).json({ error: 'Please enter a question (up to 1,200 characters).' });
+      return;
+    }
+
+    const mode =
+      typeof body.mode === 'string' && VALID_MODES.has(body.mode) ? body.mode : 'explore';
+    const tradition =
+      typeof body.tradition === 'string' && VALID_TRADITIONS.has(body.tradition)
+        ? body.tradition
+        : 'no_preference';
+
+    // Validate optional passageContext strictly
+    let passageBlock = '';
+    let fallbackCitation: CleanCitation | null = null;
+    if (body.passageContext && typeof body.passageContext === 'object') {
+      const pc = body.passageContext as Record<string, unknown>;
+      const bookId = typeof pc.bookId === 'string' ? pc.bookId.trim().toUpperCase() : '';
+      const bookName = typeof pc.bookName === 'string' ? pc.bookName.trim().slice(0, 60) : bookId;
+      const chapter = Number(pc.chapter);
+      const verseStart = pc.verseStart !== undefined ? Number(pc.verseStart) : undefined;
+      const verseEnd = pc.verseEnd !== undefined ? Number(pc.verseEnd) : undefined;
+      const translationId =
+        typeof pc.translationId === 'string' && ['WEB', 'KJV', 'BSB'].includes(pc.translationId)
+          ? pc.translationId
+          : 'WEB';
+      const passageText =
+        typeof pc.passageText === 'string' ? pc.passageText.trim().slice(0, 6000) : '';
+
+      if (VALID_BOOK_IDS.has(bookId) && Number.isInteger(chapter) && chapter >= 1 && chapter <= 150) {
+        const refRange =
+          verseStart && Number.isInteger(verseStart)
+            ? verseEnd && Number.isInteger(verseEnd) && verseEnd > verseStart
+              ? `${bookName} ${chapter}:${verseStart}-${verseEnd}`
+              : `${bookName} ${chapter}:${verseStart}`
+            : `${bookName} ${chapter}`;
+
+        fallbackCitation = {
+          bookId,
+          chapter,
+          verseStart: verseStart && Number.isInteger(verseStart) && verseStart >= 1 ? verseStart : 1,
+          ...(verseEnd && Number.isInteger(verseEnd) && verseStart && verseEnd > verseStart
+            ? { verseEnd }
+            : {}),
+          note: `Passage currently open in your reader (${refRange}).`,
+        };
+
+        passageBlock = [
+          `CURRENT READER PASSAGE CONTEXT (${refRange}, ${bookId} ${chapter}, ${translationId}):`,
+          passageText
+            ? `Read-only reference text for your understanding (DO NOT quote verbatim in your answer):\n${passageText}`
+            : 'No passage text attached; rely on canonical biblical context without quoting verbatim.',
+        ].join('\n');
+      }
+    }
+
+    // Validate optional brief conversation history (last 6 turns max)
+    let historyBlock = '';
+    if (Array.isArray(body.history) && body.history.length > 0) {
+      const turns = body.history
+        .slice(-6)
+        .filter(
+          (t): t is { role: string; text: string } =>
+            Boolean(t) &&
+            typeof t === 'object' &&
+            ((t as { role?: unknown }).role === 'user' || (t as { role?: unknown }).role === 'assistant') &&
+            typeof (t as { text?: unknown }).text === 'string'
+        )
+        .map((t) => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.text.trim().slice(0, 800)}`);
+      if (turns.length > 0) {
+        historyBlock = `RECENT CONVERSATION CONTEXT:\n${turns.join('\n')}`;
+      }
+    }
+
+    // 1. Immediate Crisis Safety Gate (deterministic, never leaves crisis care solely to an LLM)
+    const preSafety = detectServerSafety(rawQuestion);
+    if (preSafety === 'crisis') {
+      res.json({
+        title: 'You do not have to carry this alone',
+        answerParagraphs: [
+          'What you are walking through sounds deeply heavy, and your life and safety matter immensely. While Lampstand can help with Bible study, an AI tool cannot provide the real human care, safety, and presence you deserve right now.',
+          'Please reach out right away to a trained crisis counselor, a trusted pastor or elder, a licensed therapist, or someone close to you who can sit with you today. Reaching out for help is an act of courage, not weakness.',
+        ],
+        citations: [
+          {
+            bookId: 'PSA',
+            chapter: 46,
+            verseStart: 1,
+            verseEnd: 2,
+            note: 'A reminder that God is a present refuge in times of overwhelming trouble.',
+          },
+          {
+            bookId: 'PSA',
+            chapter: 23,
+            verseStart: 4,
+            note: 'Even in the darkest valley, you are not meant to walk alone.',
+          },
+          {
+            bookId: 'PHP',
+            chapter: 4,
+            verseStart: 6,
+            verseEnd: 7,
+            note: 'Bringing honest anguish to God alongside trusted human support.',
+          },
+        ],
+        isDisputedTopic: false,
+        safetyCategory: 'crisis',
+        pastoralEncouragement:
+          'Please connect with a crisis counselor (call or text 988 in the US/Canada, or findahelpline.com worldwide) and let a trusted pastor, family member, or counselor know what you are going through today.',
+      });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'Gemini API key is not configured on the server yet. Please check your key in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const userInputParts = [
+      passageBlock,
+      historyBlock,
+      `USER QUESTION:\n${rawQuestion}`,
+    ].filter(Boolean);
+
+    try {
+      const rawJson = await callGeminiWithRetry(
+        ai,
+        userInputParts.join('\n\n'),
+        buildSystemInstruction(mode, tradition)
+      );
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawJson) as Record<string, unknown>;
+      } catch {
+        res.status(502).json({
+          error: 'Received an unexpected format from the assistant. Please try asking again.',
+        });
+        return;
+      }
+
+      const title =
+        typeof parsed.title === 'string' && parsed.title.trim()
+          ? parsed.title.trim().slice(0, 140)
+          : 'Scripture Study Answer';
+
+      const answerParagraphs = Array.isArray(parsed.answerParagraphs)
+        ? parsed.answerParagraphs
+            .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+            .map((p) => p.trim().slice(0, 2000))
+            .slice(0, 6)
+        : [];
+
+      if (answerParagraphs.length === 0) {
+        res.status(502).json({
+          error: 'The assistant returned an empty explanation. Please try rephrasing your question.',
+        });
+        return;
+      }
+
+      let citations = sanitizeCitations(parsed.citations);
+      if (citations.length === 0 && fallbackCitation) {
+        citations = [fallbackCitation];
+      }
+      if (citations.length === 0) {
+        citations = [
+          {
+            bookId: 'JHN',
+            chapter: 1,
+            verseStart: 1,
+            verseEnd: 5,
+            note: 'Opening anchor passage on God’s Word and light.',
+          },
+        ];
+      }
+
+      const keyTakeaways = Array.isArray(parsed.keyTakeaways)
+        ? parsed.keyTakeaways
+            .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+            .map((t) => t.trim().slice(0, 280))
+            .slice(0, 4)
+        : undefined;
+
+      const discussionQuestions = Array.isArray(parsed.discussionQuestions)
+        ? parsed.discussionQuestions
+            .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+            .map((q) => q.trim().slice(0, 300))
+            .slice(0, 6)
+        : undefined;
+
+      const isDisputedTopic = Boolean(parsed.isDisputedTopic);
+      const disputedTopicLabel =
+        isDisputedTopic && typeof parsed.disputedTopicLabel === 'string'
+          ? parsed.disputedTopicLabel.trim().slice(0, 100)
+          : undefined;
+      const sharedGround =
+        isDisputedTopic && typeof parsed.sharedGround === 'string'
+          ? parsed.sharedGround.trim().slice(0, 500)
+          : undefined;
+
+      const viewpoints =
+        isDisputedTopic && Array.isArray(parsed.viewpoints)
+          ? parsed.viewpoints
+              .filter((v): v is Record<string, unknown> => Boolean(v) && typeof v === 'object')
+              .map((v) => ({
+                tradition:
+                  typeof v.tradition === 'string' ? v.tradition.trim().slice(0, 80) : 'Christian Tradition',
+                summary: typeof v.summary === 'string' ? v.summary.trim().slice(0, 600) : '',
+                citations: sanitizeCitations(v.citations).slice(0, 3),
+              }))
+              .filter((v) => v.summary.length > 0)
+              .slice(0, 5)
+          : undefined;
+
+      const modelSafety =
+        parsed.safetyCategory === 'crisis' || parsed.safetyCategory === 'pastoral_care'
+          ? parsed.safetyCategory
+          : 'none';
+      const finalSafety =
+        modelSafety === 'crisis'
+          ? 'crisis'
+          : preSafety === 'pastoral_care' || modelSafety === 'pastoral_care'
+            ? 'pastoral_care'
+            : 'none';
+
+      const pastoralEncouragement =
+        finalSafety !== 'none'
+          ? typeof parsed.pastoralEncouragement === 'string' && parsed.pastoralEncouragement.trim()
+            ? parsed.pastoralEncouragement.trim().slice(0, 500)
+            : 'Personal and pastoral seasons are best walked through with real people who know and care for you—consider sharing this with a local pastor, trusted mentor, or licensed counselor.'
+          : undefined;
+
+      const followUpPrompts = Array.isArray(parsed.followUpPrompts)
+        ? parsed.followUpPrompts
+            .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+            .map((p) => p.trim().slice(0, 110))
+            .slice(0, 3)
+        : undefined;
+
+      res.json({
+        title,
+        answerParagraphs,
+        ...(keyTakeaways && keyTakeaways.length > 0 ? { keyTakeaways } : {}),
+        citations,
+        isDisputedTopic,
+        ...(disputedTopicLabel ? { disputedTopicLabel } : {}),
+        ...(sharedGround ? { sharedGround } : {}),
+        ...(viewpoints && viewpoints.length > 0 ? { viewpoints } : {}),
+        ...(discussionQuestions && discussionQuestions.length > 0 ? { discussionQuestions } : {}),
+        safetyCategory: finalSafety,
+        ...(pastoralEncouragement ? { pastoralEncouragement } : {}),
+        ...(followUpPrompts && followUpPrompts.length > 0 ? { followUpPrompts } : {}),
+      });
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status)
+          : 500;
+      const errMsg = err instanceof Error ? err.message : String(err);
+
+      if (status === 403 || errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED')) {
+        res.status(403).json({
+          error:
+            'The Gemini API key could not be verified. Please check your API key in Settings > Secrets.',
+        });
+        return;
+      }
+      if (status === 429 || errMsg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error:
+            'Gemini API rate or quota limit reached right now. Please wait a moment and try again, or check your key in Settings > Secrets.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: 'Unable to reach the Gemini study assistant right now. Please try again shortly.',
+      });
+    }
+  });
+
+  if (IS_PROD) {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      const indexPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(404).send('Build output not found.');
+      }
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Lampstand server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+void startServer();
