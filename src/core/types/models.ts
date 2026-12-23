@@ -114,6 +114,7 @@ export function modeForJourneyStage(stage: JourneyStage): AppMode {
 }
 
 export type SubscriptionTier = 'free' | 'pro';
+export type UserRole = 'user' | 'admin';
 
 export interface UserPreferences {
   theme: ReadingTheme;
@@ -144,6 +145,7 @@ export interface UserProfile {
   primaryGoal: UserGoal;
   lastReadRef?: VerseRef;
   subscriptionTier?: SubscriptionTier;
+  role?: UserRole;
   analyticsOptIn?: boolean;
   vaultEnabled?: boolean;
   vaultSalt?: string;

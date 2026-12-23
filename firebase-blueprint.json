@@ -31,6 +31,7 @@
         "primaryGoal": { "type": "string", "enum": ["daily_reading", "learn_basics", "prepare_lessons", "prepare_sermons"] },
         "lastReadRef": { "type": "object", "description": "Last viewed VerseRef." },
         "subscriptionTier": { "type": "string", "enum": ["free", "pro"] },
+        "role": { "type": "string", "enum": ["user", "admin"], "description": "Access role; only primary admin can assign admin role." },
         "analyticsOptIn": { "type": "boolean", "description": "Opt-in privacy-respecting usage stats (defaults false)." },
         "vaultEnabled": { "type": "boolean", "description": "Whether client-side AES-256-GCM encryption is enabled for private prayers and notes." },
         "vaultSalt": { "type": "string", "maxLength": 128, "description": "Base64 PBKDF2 salt for deriving the user's client-side vault key." },

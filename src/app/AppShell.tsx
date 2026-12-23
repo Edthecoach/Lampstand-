@@ -12,8 +12,10 @@ import {
   LogIn,
   MailCheck,
   MessageCircleQuestion,
+  QrCode,
   ScrollText,
   Settings,
+  Shield,
   SlidersHorizontal,
   Sparkles,
   UserCircle2,
@@ -23,6 +25,7 @@ import { useAuth } from '../core/firebase/auth';
 import { useSubscription } from '../core/billing/SubscriptionContext';
 import { ProGateCard } from '../core/billing/ProGateCard';
 import { trackPrivacyEvent } from '../core/analytics/privacyAnalytics';
+import { getScriptureRepository } from '../core/scripture';
 import type { AppMode, VerseRef } from '../core/types/models';
 import { AudioPlayerProvider } from '../features/audio/AudioPlayerContext';
 import { AudioPlayerBar } from '../features/audio/AudioPlayerBar';
@@ -52,6 +55,8 @@ import { PreachHubView } from '../features/preach/PreachHubView';
 import { useSermons } from '../features/preach/useSermons';
 import { AppearanceSheet } from '../features/settings/AppearanceSheet';
 import { SettingsView } from '../features/settings/SettingsView';
+import { GuideView } from '../features/guide/GuideView';
+import { AdminView } from '../features/admin/AdminView';
 import { AuthSheet } from '../features/auth/AuthSheet';
 import { OnboardingFlow } from '../features/onboarding/OnboardingFlow';
 import { PhasePreviewView } from './PhasePreviewView';
@@ -67,6 +72,8 @@ type NavDestination =
   | 'notes'
   | 'sermons'
   | 'illustrations'
+  | 'guide'
+  | 'admin'
   | 'settings';
 
 interface NavItem {
@@ -124,6 +131,7 @@ function AppShellInner() {
     profile,
     authReady,
     needsEmailVerification,
+    isAdmin,
     mode,
     setMode,
     preferences,
@@ -131,7 +139,7 @@ function AppShellInner() {
     lastReadRef,
     updateLastReadRef,
   } = useAuth();
-  const { isPro, openPaywall } = useSubscription();
+  const { isPro, hasAdminFreeAccess, openPaywall } = useSubscription();
 
   const [activeTab, setActiveTab] = useState<NavDestination>('read');
   const [srAnnouncement, setSrAnnouncement] = useState<string>('');
@@ -149,10 +157,73 @@ function AppShellInner() {
   const [askFocusedVerseRef, setAskFocusedVerseRef] = useState<VerseRef | null>(null);
   const [learnDeepLink, setLearnDeepLink] = useState<LearnDeepLink | null>(null);
   const [studyDeepLink, setStudyDeepLink] = useState<StudyDeepLink | null>(null);
+  const [pendingGroupInviteCode, setPendingGroupInviteCode] = useState<string | null>(null);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
   const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
   const [onboardingDismissedThisSession, setOnboardingDismissedThisSession] = useState(false);
+
+  // Support QR / shared link deep-links (?book=JHN&ch=3&v=16, ?tab=learn, ?tab=groups&invite=CODE)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.location.search) return;
+    const params = new URLSearchParams(window.location.search);
+    const bookParam = params.get('book')?.trim();
+    const chParam = params.get('ch')?.trim();
+    const tabParam = params.get('tab')?.trim();
+    const inviteParam = params.get('invite')?.trim();
+
+    if (inviteParam) {
+      const cleanedInvite = inviteParam.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+      if (cleanedInvite.length >= 3) {
+        setPendingGroupInviteCode(cleanedInvite);
+      }
+    }
+
+    if (bookParam && chParam) {
+      const repo = getScriptureRepository();
+      const matchedBook = repo.getBook(bookParam);
+      const parsedCh = Number(chParam);
+      if (
+        matchedBook &&
+        Number.isInteger(parsedCh) &&
+        matchedBook.availableChapters.includes(parsedCh)
+      ) {
+        hasHydratedInitialPosRef.current = true;
+        setCurrentBookId(matchedBook.id);
+        setCurrentChapter(parsedCh);
+        const vStart = Number(params.get('v'));
+        const vEnd = Number(params.get('end'));
+        if (Number.isInteger(vStart) && vStart >= 1) {
+          setFocusRange({
+            start: vStart,
+            end: Number.isInteger(vEnd) && vEnd >= vStart ? vEnd : vStart,
+          });
+        } else {
+          setFocusRange(undefined);
+        }
+        setActiveTab('read');
+        return;
+      }
+    }
+
+    const allowedTabs = new Set<NavDestination>([
+      'read',
+      'ask',
+      'study',
+      'learn',
+      'plans',
+      'prayer',
+      'groups',
+      'notes',
+      'sermons',
+      'guide',
+      'admin',
+      'settings',
+    ]);
+    if (tabParam && allowedTabs.has(tabParam as NavDestination)) {
+      setActiveTab(tabParam as NavDestination);
+    }
+  }, []);
 
   const {
     highlights,
@@ -313,14 +384,17 @@ function AppShellInner() {
   useEffect(() => {
     if (
       activeTab !== 'settings' &&
+      activeTab !== 'guide' &&
+      activeTab !== 'admin' &&
       activeTab !== 'study' &&
+      activeTab !== 'sermons' &&
       !navItems.some((item) => item.id === activeTab)
     ) {
       setActiveTab('read');
     }
   }, [mode, navItems, activeTab]);
 
-  // Global keyboard navigation: Alt+1..7 jumps across primary navigation items, Alt+S opens Settings
+  // Global keyboard navigation: Alt+1..7 jumps across primary navigation items, Alt+S Settings, Alt+H How to Use & QR, Alt+A Admin
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -340,6 +414,18 @@ function AppShellInner() {
         setSrAnnouncement('Navigated to Settings');
         return;
       }
+      if (e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        setActiveTab('guide');
+        setSrAnnouncement('Navigated to How to Use and Share');
+        return;
+      }
+      if (isAdmin && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setActiveTab('admin');
+        setSrAnnouncement('Navigated to Admin Workspace');
+        return;
+      }
       const digit = Number(e.key);
       if (digit >= 1 && digit <= navItems.length) {
         e.preventDefault();
@@ -350,7 +436,7 @@ function AppShellInner() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [navItems]);
+  }, [navItems, isAdmin]);
 
   const selectTab = useCallback((tab: NavDestination, label?: string) => {
     setActiveTab(tab);
@@ -587,7 +673,37 @@ function AppShellInner() {
             );
           })}
 
-          <div className="pt-3 mt-3 border-t border-[var(--border-subtle)]">
+          <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] space-y-1">
+            {isAdmin && (
+              <button
+                type="button"
+                aria-current={activeTab === 'admin' ? 'page' : undefined}
+                title="Admin Workspace (Alt+A)"
+                onClick={() => selectTab('admin', 'Admin Workspace')}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap ${
+                  activeTab === 'admin'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Shield className="w-[18px] h-[18px] shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <span>Admin</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-current={activeTab === 'guide' ? 'page' : undefined}
+              title="How to Use & Share QR (Alt+H)"
+              onClick={() => selectTab('guide', 'How to Use and Share')}
+              className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'guide'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <QrCode className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              <span>How to Use &amp; QR</span>
+            </button>
             <button
               type="button"
               aria-current={activeTab === 'settings' ? 'page' : undefined}
@@ -609,15 +725,21 @@ function AppShellInner() {
         <div className="p-3 border-t border-[var(--border-subtle)] space-y-1">
           <button
             type="button"
-            onClick={() => openPaywall()}
+            onClick={() => (hasAdminFreeAccess ? selectTab('admin', 'Admin Workspace') : openPaywall())}
             className="w-full min-h-[40px] px-3.5 py-2 rounded-xl flex items-center justify-between text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors"
           >
             <span className="inline-flex items-center gap-2.5">
               <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-              <span>{isPro ? 'Study & Preach Pro' : 'Free Plan'}</span>
+              <span>
+                {hasAdminFreeAccess
+                  ? 'Admin · Full Access'
+                  : isPro
+                    ? 'Study & Preach Pro'
+                    : 'Free Plan'}
+              </span>
             </span>
             <span className="text-[var(--accent)] font-medium">
-              {isPro ? 'Active' : 'Upgrade'}
+              {hasAdminFreeAccess ? 'Free' : isPro ? 'Active' : 'Upgrade'}
             </span>
           </button>
 
@@ -702,6 +824,32 @@ function AppShellInner() {
               }`}
             >
               <Users className="w-4 h-4" />
+            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => selectTab('admin', 'Admin Workspace')}
+                aria-label="Admin workspace"
+                className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
+                  activeTab === 'admin'
+                    ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
+                    : 'text-[var(--accent)] hover:bg-[var(--bg-elevated)]'
+                }`}
+              >
+                <Shield className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => selectTab('guide', 'How to Use and Share')}
+              aria-label="How to use and share QR code"
+              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
+                activeTab === 'guide'
+                  ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+              }`}
+            >
+              <QrCode className="w-4 h-4" />
             </button>
             <button
               type="button"
@@ -980,6 +1128,8 @@ function AppShellInner() {
             <GroupsView
               translationId={preferences.defaultTranslationId}
               studyOutlines={outlines}
+              initialInviteCode={pendingGroupInviteCode}
+              onConsumeInitialInviteCode={() => setPendingGroupInviteCode(null)}
               onOpenAuth={() => setAuthSheetOpen(true)}
               onOpenSettings={() => selectTab('settings', 'Settings')}
               onOpenPassage={handleOpenPassage}
@@ -988,6 +1138,22 @@ function AppShellInner() {
                 selectTab('plans', 'Plans');
               }}
               onOpenStartHere={() => selectTab('learn', 'Learn')}
+            />
+          )}
+
+          {activeTab === 'guide' && (
+            <GuideView
+              currentBookId={currentBookId}
+              currentChapter={currentChapter}
+              onNavigateTab={(tab) => selectTab(tab)}
+              onStartOnboarding={() => setManualOnboardingOpen(true)}
+            />
+          )}
+
+          {activeTab === 'admin' && (
+            <AdminView
+              onOpenAuth={() => setAuthSheetOpen(true)}
+              onNavigateTab={(tab) => selectTab(tab)}
             />
           )}
 

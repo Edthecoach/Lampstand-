@@ -20,6 +20,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isPrimaryAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'eddieharris2@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrimaryAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -114,6 +126,7 @@ service cloud.firestore {
           'primaryGoal',
           'lastReadRef',
           'subscriptionTier',
+          'role',
           'analyticsOptIn',
           'vaultEnabled',
           'vaultSalt',
@@ -122,7 +135,7 @@ service cloud.firestore {
           'updatedAt'
         ]) &&
         data.uid == uid &&
-        data.uid == request.auth.uid &&
+        (data.uid == request.auth.uid || isAdmin()) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
         (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
@@ -134,6 +147,7 @@ service cloud.firestore {
         (!('primaryGoal' in data) || (data.primaryGoal is string && data.primaryGoal in ['daily_reading', 'learn_basics', 'prepare_lessons', 'prepare_sermons'])) &&
         (!('lastReadRef' in data) || isValidVerseRef(data.lastReadRef)) &&
         (!('subscriptionTier' in data) || (data.subscriptionTier is string && data.subscriptionTier in ['free', 'pro'])) &&
+        (!('role' in data) || (data.role is string && data.role in ['user', 'admin'])) &&
         (!('analyticsOptIn' in data) || data.analyticsOptIn is bool) &&
         (!('vaultEnabled' in data) || data.vaultEnabled is bool) &&
         (!('vaultSalt' in data) || (data.vaultSalt is string && data.vaultSalt.size() <= 128)) &&
@@ -610,15 +624,17 @@ service cloud.firestore {
 
     // 1. Private User Profile & Subcollections
     match /users/{uid} {
-      allow get: if isSignedIn() && isValidId(uid) && isOwner(uid);
-      allow list: if false;
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isVerifiedUser() &&
         isValidId(uid) &&
         isOwner(uid) &&
         isValidUser(incoming(), uid) &&
+        (!('role' in incoming()) || incoming().role == 'user' || (isPrimaryAdmin() && incoming().role == 'admin')) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser() &&
+      allow update: if (
+        isVerifiedUser() &&
         isValidId(uid) &&
         isOwner(uid) &&
         isValidUser(incoming(), uid) &&
@@ -641,7 +657,20 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['analyticsOptIn', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['vaultEnabled', 'vaultSalt', 'vaultCheck', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['vaultEnabled', 'updatedAt'])
-        );
+        )
+      ) || (
+        isAdmin() &&
+        isValidId(uid) &&
+        isValidUser(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionTier', 'updatedAt']) ||
+          (isPrimaryAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])) ||
+          (isPrimaryAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionTier', 'role', 'updatedAt']))
+        )
+      );
       allow delete: if isVerifiedUser() && isValidId(uid) && isOwner(uid);
 
       match /highlights/{highlightId} {

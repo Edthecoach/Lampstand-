@@ -323,14 +323,104 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  const billingRateMap = new Map<string, { count: number; resetAt: number }>();
+  const checkBillingRateLimit = (key: string): boolean => {
+    const now = Date.now();
+    const existing = billingRateMap.get(key);
+    if (!existing || existing.resetAt <= now) {
+      billingRateMap.set(key, { count: 1, resetAt: now + 10 * 60_000 });
+      return true;
+    }
+    if (existing.count >= 15) return false;
+    existing.count += 1;
+    return true;
+  };
+
+  const getPayPalConfig = () => {
+    const environment: 'live' | 'sandbox' =
+      process.env.PAYPAL_ENV?.trim().toLowerCase() === 'live' ? 'live' : 'sandbox';
+    const apiBase =
+      environment === 'live'
+        ? 'https://api-m.paypal.com'
+        : 'https://api-m.sandbox.paypal.com';
+    return {
+      environment,
+      apiBase,
+      clientId: process.env.PAYPAL_CLIENT_ID?.trim() || '',
+      clientSecret: process.env.PAYPAL_CLIENT_SECRET?.trim() || '',
+      planMonthly: process.env.PAYPAL_PLAN_ID_MONTHLY?.trim() || '',
+      planAnnual: process.env.PAYPAL_PLAN_ID_ANNUAL?.trim() || '',
+    };
+  };
+
+  const getSafeAppBaseUrl = (req: Request): string => {
+    const envUrl = process.env.APP_URL?.trim();
+    if (envUrl && envUrl !== 'MY_APP_URL') {
+      try {
+        const parsed = new URL(envUrl);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+        }
+      } catch {
+        // fall through to request host
+      }
+    }
+    const rawProto = req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+    const proto = rawProto === 'https' || req.protocol === 'https' ? 'https' : 'http';
+    const rawHost = (req.header('x-forwarded-host') || req.header('host') || 'localhost:3000')
+      .split(',')[0]
+      .trim();
+    const safeHost = /^[a-z0-9.-]+(:\d{1,5})?$/i.test(rawHost) ? rawHost : 'localhost:3000';
+    return `${proto}://${safeHost}`;
+  };
+
+  const isTrustedPayPalApproveUrl = (rawUrl: unknown): rawUrl is string => {
+    if (typeof rawUrl !== 'string') return false;
+    try {
+      const parsed = new URL(rawUrl);
+      return (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname === 'paypal.com' || parsed.hostname.endsWith('.paypal.com'))
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const fetchPayPalAccessToken = async (
+    apiBase: string,
+    clientId: string,
+    clientSecret: string
+  ): Promise<string> => {
+    const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const tokenResp = await fetch(`${apiBase}/v1/oauth2/token`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basic}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: 'grant_type=client_credentials',
+    });
+    if (!tokenResp.ok) {
+      throw new Error(`PayPal OAuth failed (${tokenResp.status})`);
+    }
+    const tokenData = (await tokenResp.json()) as { access_token?: string };
+    if (!tokenData.access_token) {
+      throw new Error('PayPal OAuth did not return an access token');
+    }
+    return tokenData.access_token;
+  };
+
   app.get('/api/billing/status', (_req: Request, res: Response) => {
+    const cfg = getPayPalConfig();
     const configured = Boolean(
-      process.env.STRIPE_SECRET_KEY &&
-        (process.env.STRIPE_PRICE_ID_MONTHLY || process.env.STRIPE_PRICE_ID_ANNUAL)
+      cfg.clientId && cfg.clientSecret && (cfg.planMonthly || cfg.planAnnual)
     );
     res.json({
       configured,
-      mode: configured ? 'stripe' : 'placeholder',
+      provider: 'paypal',
+      mode: configured ? 'paypal' : 'placeholder',
+      environment: cfg.environment,
       plans: {
         free: { priceCents: 0, askDailyLimit: 5 },
         proMonthly: { priceCents: 700, interval: 'month' },
@@ -339,35 +429,166 @@ async function startServer() {
     });
   });
 
-  app.post('/api/billing/checkout', (req: Request, res: Response) => {
-    const body = req.body as Record<string, unknown> | undefined;
-    const interval = body?.interval === 'monthly' ? 'monthly' : 'annual';
-    const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
-    const priceId =
-      interval === 'monthly'
-        ? process.env.STRIPE_PRICE_ID_MONTHLY?.trim()
-        : process.env.STRIPE_PRICE_ID_ANNUAL?.trim();
-
-    if (!secretKey || !priceId) {
-      res.json({
+  app.post('/api/billing/checkout', async (req: Request, res: Response) => {
+    const clientKey = req.ip || 'unknown';
+    if (!checkBillingRateLimit(clientKey)) {
+      res.status(429).json({
         configured: false,
         mode: 'placeholder',
-        interval,
-        message:
-          'Stripe checkout is currently in placeholder mode. Add STRIPE_SECRET_KEY and STRIPE_PRICE_ID_MONTHLY / STRIPE_PRICE_ID_ANNUAL to your server environment variables to enable live checkout sessions.',
+        message: 'Too many checkout requests. Please wait a few minutes and try again.',
       });
       return;
     }
 
-    // Production hook: replace this placeholder response with stripe.checkout.sessions.create(...)
-    // using the server-side `secretKey` and `priceId` plus a verified Stripe webhook to update user tier.
-    res.json({
-      configured: false,
-      mode: 'placeholder',
-      interval,
-      message:
-        'Stripe environment variables detected. Wire the official `stripe` SDK checkout session creation and webhook handler in server.ts before launching live billing.',
-    });
+    const body = req.body as Record<string, unknown> | undefined;
+    const interval = body?.interval === 'monthly' ? 'monthly' : 'annual';
+    const rawEmail = typeof body?.email === 'string' ? body.email.trim().slice(0, 254) : '';
+    const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) ? rawEmail : undefined;
+
+    const cfg = getPayPalConfig();
+    const planId = interval === 'monthly' ? cfg.planMonthly : cfg.planAnnual;
+
+    if (!cfg.clientId || !cfg.clientSecret || !planId) {
+      res.json({
+        configured: false,
+        mode: 'placeholder',
+        environment: cfg.environment,
+        interval,
+        message:
+          'PayPal checkout is currently in placeholder mode. Add PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, and PAYPAL_PLAN_ID_MONTHLY / PAYPAL_PLAN_ID_ANNUAL to your server secrets to enable live PayPal subscriptions.',
+      });
+      return;
+    }
+
+    try {
+      const accessToken = await fetchPayPalAccessToken(
+        cfg.apiBase,
+        cfg.clientId,
+        cfg.clientSecret
+      );
+      const appBase = getSafeAppBaseUrl(req);
+      const subscriptionPayload: Record<string, unknown> = {
+        plan_id: planId,
+        application_context: {
+          brand_name: 'Lampstand',
+          locale: 'en-US',
+          shipping_preference: 'NO_SHIPPING',
+          user_action: 'SUBSCRIBE_NOW',
+          return_url: `${appBase}/?billing=paypal_return`,
+          cancel_url: `${appBase}/?billing=paypal_cancel`,
+        },
+      };
+      if (validEmail) {
+        subscriptionPayload.subscriber = { email_address: validEmail };
+      }
+
+      const subResp = await fetch(`${cfg.apiBase}/v1/billing/subscriptions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(subscriptionPayload),
+      });
+
+      if (!subResp.ok) {
+        res.status(502).json({
+          configured: false,
+          mode: 'placeholder',
+          environment: cfg.environment,
+          interval,
+          message:
+            'PayPal could not create a subscription session right now. Double-check your PayPal Client ID, Secret, Plan IDs, and PAYPAL_ENV (sandbox vs. live).',
+        });
+        return;
+      }
+
+      const subData = (await subResp.json()) as {
+        id?: string;
+        links?: Array<{ rel?: string; href?: string }>;
+      };
+      const approveHref = subData.links?.find((link) => link.rel === 'approve')?.href;
+
+      if (!isTrustedPayPalApproveUrl(approveHref)) {
+        res.status(502).json({
+          configured: false,
+          mode: 'placeholder',
+          environment: cfg.environment,
+          interval,
+          message: 'PayPal did not return a valid approval URL.',
+        });
+        return;
+      }
+
+      res.json({
+        configured: true,
+        mode: 'paypal',
+        environment: cfg.environment,
+        interval,
+        subscriptionId: subData.id,
+        checkoutUrl: approveHref,
+        message: 'Redirecting to PayPal…',
+      });
+    } catch {
+      res.status(502).json({
+        configured: false,
+        mode: 'placeholder',
+        environment: cfg.environment,
+        interval,
+        message:
+          'Could not connect to PayPal right now. Check your server PayPal credentials or use Preview Pro below.',
+      });
+    }
+  });
+
+  app.post('/api/billing/paypal/verify', async (req: Request, res: Response) => {
+    const clientKey = req.ip || 'unknown';
+    if (!checkBillingRateLimit(clientKey)) {
+      res.status(429).json({ verified: false, message: 'Too many requests.' });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    const subscriptionId =
+      typeof body?.subscriptionId === 'string' ? body.subscriptionId.trim() : '';
+    if (!/^[A-Za-z0-9-]{6,40}$/.test(subscriptionId)) {
+      res.status(400).json({ verified: false, message: 'Invalid PayPal subscription ID.' });
+      return;
+    }
+
+    const cfg = getPayPalConfig();
+    if (!cfg.clientId || !cfg.clientSecret) {
+      res.json({ verified: false, message: 'PayPal billing is not configured on the server.' });
+      return;
+    }
+
+    try {
+      const accessToken = await fetchPayPalAccessToken(
+        cfg.apiBase,
+        cfg.clientId,
+        cfg.clientSecret
+      );
+      const lookupResp = await fetch(
+        `${cfg.apiBase}/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            Accept: 'application/json',
+          },
+        }
+      );
+      if (!lookupResp.ok) {
+        res.status(502).json({ verified: false, message: 'Could not verify PayPal subscription.' });
+        return;
+      }
+      const data = (await lookupResp.json()) as { status?: string; plan_id?: string };
+      const status = typeof data.status === 'string' ? data.status.toUpperCase() : 'UNKNOWN';
+      const verified = status === 'ACTIVE' || status === 'APPROVED';
+      res.json({ verified, status });
+    } catch {
+      res.status(502).json({ verified: false, message: 'Could not reach PayPal to verify status.' });
+    }
   });
 
   app.post('/api/ask', async (req: Request, res: Response) => {

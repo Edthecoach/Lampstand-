@@ -55,9 +55,10 @@ function writeDailyAskUsage(usage: DailyAskUsage): void {
   }
 }
 
-export interface StripeCheckoutResult {
+export interface PayPalCheckoutResult {
   configured: boolean;
-  mode: 'placeholder' | 'stripe';
+  mode: 'placeholder' | 'paypal';
+  environment?: 'sandbox' | 'live';
   message: string;
   checkoutUrl?: string;
 }
@@ -65,13 +66,16 @@ export interface StripeCheckoutResult {
 interface SubscriptionContextValue {
   tier: SubscriptionTier;
   isPro: boolean;
+  hasAdminFreeAccess: boolean;
+  adminSimulatingFree: boolean;
+  setAdminSimulatingFree: (simulateFree: boolean) => void;
   askUsedToday: number;
   askRemainingToday: number;
   canAskToday: boolean;
   canAccessFeature: (feature: ProFeatureKey) => boolean;
   recordAskQuestion: () => void;
   setTier: (nextTier: SubscriptionTier) => Promise<void>;
-  startStripeCheckout: (interval: 'monthly' | 'annual') => Promise<StripeCheckoutResult>;
+  startPayPalCheckout: (interval: 'monthly' | 'annual') => Promise<PayPalCheckoutResult>;
   paywallOpen: boolean;
   paywallReason: string | null;
   openPaywall: (reason?: string) => void;
@@ -81,11 +85,16 @@ interface SubscriptionContextValue {
 const SubscriptionContext = createContext<SubscriptionContextValue | null>(null);
 
 export function SubscriptionProvider({ children }: { children: React.ReactNode }) {
-  const { firebaseUser, profile, isCloudSyncReady } = useAuth();
+  const { firebaseUser, profile, isCloudSyncReady, isAdmin } = useAuth();
   const [tier, setTierState] = useState<SubscriptionTier>(() => readLocalTier());
+  const [adminSimulatingFree, setAdminSimulatingFree] = useState(false);
   const [askUsage, setAskUsage] = useState<DailyAskUsage>(() => readDailyAskUsage());
   const [paywallOpen, setPaywallOpen] = useState(false);
   const [paywallReason, setPaywallReason] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAdmin) setAdminSimulatingFree(false);
+  }, [isAdmin]);
 
   useEffect(() => {
     if (profile?.subscriptionTier === 'pro' || profile?.subscriptionTier === 'free') {
@@ -98,7 +107,8 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     }
   }, [profile?.subscriptionTier]);
 
-  const isPro = tier === 'pro';
+  const hasAdminFreeAccess = Boolean(isAdmin && !adminSimulatingFree);
+  const isPro = hasAdminFreeAccess || (!adminSimulatingFree && tier === 'pro');
   const today = getLocalDateKey();
   const askUsedToday = askUsage.date === today ? askUsage.count : 0;
   const askRemainingToday = isPro ? Infinity : Math.max(0, FREE_DAILY_ASK_LIMIT - askUsedToday);
@@ -141,8 +151,47 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
     [firebaseUser, isCloudSyncReady]
   );
 
-  const startStripeCheckout = useCallback(
-    async (interval: 'monthly' | 'annual'): Promise<StripeCheckoutResult> => {
+  // Verify PayPal subscription return server-side if returning from PayPal approval flow
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.location.search) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('billing') !== 'paypal_return') return;
+    const subscriptionId = params.get('subscription_id')?.trim();
+    if (!subscriptionId || !/^[A-Za-z0-9-]{6,40}$/.test(subscriptionId)) return;
+
+    let cancelled = false;
+    fetch('/api/billing/paypal/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscriptionId }),
+    })
+      .then((resp) => resp.json() as Promise<{ verified?: boolean }>)
+      .then((data) => {
+        if (!cancelled && data.verified) {
+          void setTier('pro');
+        }
+      })
+      .catch(() => {
+        // Ignore network errors; user remains on current tier until verified
+      })
+      .finally(() => {
+        if (cancelled) return;
+        params.delete('billing');
+        params.delete('subscription_id');
+        params.delete('ba_token');
+        params.delete('token');
+        const nextQs = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [setTier]);
+
+  const startPayPalCheckout = useCallback(
+    async (interval: 'monthly' | 'annual'): Promise<PayPalCheckoutResult> => {
       try {
         const resp = await fetch('/api/billing/checkout', {
           method: 'POST',
@@ -152,14 +201,15 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
             email: firebaseUser?.email || undefined,
           }),
         });
-        const data = (await resp.json()) as Partial<StripeCheckoutResult> & { error?: string };
+        const data = (await resp.json()) as Partial<PayPalCheckoutResult> & { error?: string };
         return {
           configured: Boolean(data.configured),
-          mode: data.mode === 'stripe' ? 'stripe' : 'placeholder',
+          mode: data.mode === 'paypal' ? 'paypal' : 'placeholder',
+          environment: data.environment === 'live' ? 'live' : 'sandbox',
           message:
             data.message ||
             data.error ||
-            'Stripe checkout is in placeholder mode. Configure STRIPE_SECRET_KEY on the server to enable live billing.',
+            'PayPal checkout is in placeholder mode. Configure PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET on the server to enable live billing.',
           checkoutUrl: data.checkoutUrl,
         };
       } catch {
@@ -189,13 +239,16 @@ export function SubscriptionProvider({ children }: { children: React.ReactNode }
       value={{
         tier,
         isPro,
+        hasAdminFreeAccess,
+        adminSimulatingFree,
+        setAdminSimulatingFree,
         askUsedToday,
         askRemainingToday,
         canAskToday,
         canAccessFeature,
         recordAskQuestion,
         setTier,
-        startStripeCheckout,
+        startPayPalCheckout,
         paywallOpen,
         paywallReason,
         openPaywall,

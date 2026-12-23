@@ -23,11 +23,14 @@ const PRO_FEATURES = [
 export function PaywallSheet() {
   const {
     isPro,
+    hasAdminFreeAccess,
+    adminSimulatingFree,
+    setAdminSimulatingFree,
     paywallOpen,
     paywallReason,
     closePaywall,
     setTier,
-    startStripeCheckout,
+    startPayPalCheckout,
   } = useSubscription();
 
   const [interval, setInterval] = useState<'monthly' | 'annual'>('annual');
@@ -38,10 +41,20 @@ export function PaywallSheet() {
     setBusy(true);
     setCheckoutNotice(null);
     try {
-      const result = await startStripeCheckout(interval);
+      const result = await startPayPalCheckout(interval);
       if (result.configured && result.checkoutUrl) {
-        window.location.assign(result.checkoutUrl);
-        return;
+        try {
+          const parsed = new URL(result.checkoutUrl);
+          if (
+            parsed.protocol === 'https:' &&
+            (parsed.hostname === 'paypal.com' || parsed.hostname.endsWith('.paypal.com'))
+          ) {
+            window.location.assign(parsed.toString());
+            return;
+          }
+        } catch {
+          // fall through to notice
+        }
       }
       setCheckoutNotice(result.message);
     } finally {
@@ -70,7 +83,16 @@ export function PaywallSheet() {
         {/* Billing cadence toggle */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <p className="text-xs text-[var(--text-muted)]">
-            Current plan: <strong className="text-[var(--text-primary)]">{isPro ? 'Study & Preach Pro' : 'Free'}</strong>
+            Current plan:{' '}
+            <strong className="text-[var(--text-primary)]">
+              {hasAdminFreeAccess
+                ? 'Admin · Full Pro Access (Free)'
+                : isPro
+                  ? 'Study & Preach Pro'
+                  : adminSimulatingFree
+                    ? 'Free (Admin preview mode)'
+                    : 'Free'}
+            </strong>
           </p>
           <div
             className="inline-flex p-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
@@ -174,23 +196,39 @@ export function PaywallSheet() {
                     className="w-full min-h-[44px] px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-foreground)] text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap"
                   >
                     <CreditCard className="w-4 h-4" />
-                    <span>{busy ? 'Checking Stripe…' : 'Continue to Stripe Checkout'}</span>
+                    <span>{busy ? 'Connecting to PayPal…' : 'Subscribe with PayPal'}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await setTier('pro');
-                      setCheckoutNotice(null);
-                      closePaywall();
-                    }}
-                    className="w-full min-h-[40px] px-4 rounded-xl border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] whitespace-nowrap"
-                  >
-                    Unlock Pro in Preview (no charge)
-                  </button>
+                  {adminSimulatingFree ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdminSimulatingFree(false);
+                        setCheckoutNotice(null);
+                        closePaywall();
+                      }}
+                      className="w-full min-h-[40px] px-4 rounded-xl border border-[var(--accent)] text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] whitespace-nowrap"
+                    >
+                      Return to Admin Full Access (Free)
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await setTier('pro');
+                        setCheckoutNotice(null);
+                        closePaywall();
+                      }}
+                      className="w-full min-h-[40px] px-4 rounded-xl border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                    >
+                      Unlock Pro in Preview (no charge)
+                    </button>
+                  )}
                 </>
               ) : (
                 <p className="text-xs font-medium text-[var(--accent)] text-center py-2">
-                  Pro is currently active on your account
+                  {hasAdminFreeAccess
+                    ? 'Full Pro access is active for your Admin account ($0)'
+                    : 'Pro is currently active on your account'}
                 </p>
               )}
             </div>
@@ -202,11 +240,11 @@ export function PaywallSheet() {
             role="status"
             className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 text-xs text-[var(--text-secondary)] space-y-1.5 leading-relaxed"
           >
-            <p className="font-medium text-[var(--text-primary)]">Stripe Checkout Placeholder</p>
+            <p className="font-medium text-[var(--text-primary)]">PayPal Checkout</p>
             <p>{checkoutNotice}</p>
             <p className="text-[var(--text-muted)]">
               You can click <strong>Unlock Pro in Preview</strong> above to test all Pro tools right
-              now without entering a card.
+              now without entering a payment method.
             </p>
           </div>
         )}

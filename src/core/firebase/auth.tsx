@@ -35,6 +35,8 @@ import {
   type VerseRef,
 } from '../types/models';
 
+export const PRIMARY_ADMIN_EMAIL = 'eddieharris2@gmail.com';
+
 const LOCAL_PREFS_KEY = 'lampstand_local_prefs_v1';
 const LOCAL_MODE_KEY = 'lampstand_local_mode_v1';
 const LOCAL_LAST_READ_KEY = 'lampstand_local_last_read_v1';
@@ -127,6 +129,8 @@ interface AuthContextValue {
   clearAuthError: () => void;
   isCloudSyncReady: boolean;
   needsEmailVerification: boolean;
+  isPrimaryAdmin: boolean;
+  isAdmin: boolean;
   mode: AppMode;
   preferences: UserPreferences;
   onboarding: OnboardingProfile;
@@ -170,6 +174,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const isCloudSyncReady = Boolean(firebaseUser && firebaseUser.emailVerified);
   const needsEmailVerification = Boolean(firebaseUser && !firebaseUser.emailVerified);
+  const isPrimaryAdmin = Boolean(
+    firebaseUser &&
+      firebaseUser.emailVerified &&
+      firebaseUser.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL
+  );
+  const isAdmin = Boolean(
+    isPrimaryAdmin || (isCloudSyncReady && profile?.role === 'admin')
+  );
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
@@ -238,6 +250,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ...loadedOnboarding,
           lastReadRef: loadedLastRead,
           subscriptionTier: data.subscriptionTier === 'pro' ? 'pro' : 'free',
+          role: data.role === 'admin' ? 'admin' : 'user',
           analyticsOptIn: Boolean(data.analyticsOptIn),
           vaultEnabled: Boolean(data.vaultEnabled),
           vaultSalt: typeof data.vaultSalt === 'string' ? data.vaultSalt : undefined,
@@ -258,6 +271,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           120
         );
         const safeEmail = (user.email || '').slice(0, 254);
+        const isOwnerAdmin = safeEmail.toLowerCase() === PRIMARY_ADMIN_EMAIL;
 
         const payload: Record<string, unknown> = {
           uid: user.uid,
@@ -270,6 +284,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           theologicalTradition: initialOnboarding.theologicalTradition,
           primaryGoal: initialOnboarding.primaryGoal,
           lastReadRef: initialRef,
+          subscriptionTier: isOwnerAdmin ? 'pro' : 'free',
+          role: isOwnerAdmin ? 'admin' : 'user',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -288,6 +304,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           preferences: initialPrefs,
           ...initialOnboarding,
           lastReadRef: initialRef,
+          subscriptionTier: isOwnerAdmin ? 'pro' : 'free',
+          role: isOwnerAdmin ? 'admin' : 'user',
           createdAt: nowIso,
           updatedAt: nowIso,
         });
@@ -364,6 +382,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return incomingRef;
           });
         }
+        const incomingTier = data.subscriptionTier === 'pro' ? 'pro' : 'free';
+        const incomingRole = data.role === 'admin' ? 'admin' : 'user';
+        setProfile((prev) => {
+          if (!prev) return prev;
+          if (prev.subscriptionTier === incomingTier && prev.role === incomingRole) return prev;
+          return {
+            ...prev,
+            subscriptionTier: incomingTier,
+            role: incomingRole,
+          };
+        });
       },
       (error) => {
         handleFirestoreError(error, OperationType.GET, userPath);
@@ -656,6 +685,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearAuthError,
         isCloudSyncReady,
         needsEmailVerification,
+        isPrimaryAdmin,
+        isAdmin,
         mode,
         preferences,
         onboarding,

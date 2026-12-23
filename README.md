@@ -17,7 +17,7 @@ Every verse displayed across the app is pulled verbatim from public-domain and o
 - **Study Workbench (Pro)**: Visual cross-reference map, interlinear Strong’s lexicon & word-study concordance, tradition-filterable commentary & Bible dictionary, split-pane study view, and a small-group Study Outline Builder with printable PDF lesson handouts.
 - **Preaching Mode & Sermon Archive (Pro)**: Verse-anchored sermon drafting, distraction-free pulpit view with adjustable typography, live pacing timer with gentle alerts, highlight-as-you-go, offline verse snapshots, archive search by passage/topic/date, and exports to PDF manuscript, bulletin insert, and `.pptx` / Google Slides deck.
 - **Private Small Groups**: Invite-code-only groups, shared reading plans and studies, group notes & discussion replies, prayer list with “I prayed” taps, gentle leader participation overview, new-believer mentor matching, and moderation/reporting tools.
-- **Privacy, Encryption & Tier Controls**: Private-by-default data model, optional client-side **AES-256-GCM** Privacy Vault encryption for personal prayers and notes, full JSON data export, permanent account & data deletion, opt-in privacy-respecting usage stats, and Free vs. Study & Preach Pro tiers with a Stripe checkout placeholder.
+- **Privacy, Encryption & Tier Controls**: Private-by-default data model, optional client-side **AES-256-GCM** Privacy Vault encryption for personal prayers and notes, full JSON data export, permanent account & data deletion, opt-in privacy-respecting usage stats, and Free vs. Study & Preach Pro tiers with PayPal Subscriptions checkout.
 
 ---
 
@@ -48,10 +48,12 @@ Key environment variables (server-side only—never prefix secrets with `VITE_`)
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Yes (for Ask) | Server-side Gemini API key used by `POST /api/ask` |
-| `STRIPE_SECRET_KEY` | Optional | Live/test Stripe secret key for `POST /api/billing/checkout` (runs in preview placeholder mode if unset) |
-| `STRIPE_PRICE_ID_MONTHLY` | Optional | Stripe Price ID for Study & Preach Pro monthly plan |
-| `STRIPE_PRICE_ID_ANNUAL` | Optional | Stripe Price ID for Study & Preach Pro annual plan |
-| `STRIPE_WEBHOOK_SECRET` | Optional | Stripe webhook signing secret for subscription fulfillment |
+| `PAYPAL_ENV` | Optional | `sandbox` (default) or `live` for PayPal Subscriptions API |
+| `PAYPAL_CLIENT_ID` | Optional | Server-side PayPal REST app Client ID for `POST /api/billing/checkout` |
+| `PAYPAL_CLIENT_SECRET` | Optional | Server-side PayPal REST app Secret (runs in preview placeholder mode if unset) |
+| `PAYPAL_PLAN_ID_MONTHLY` | Optional | PayPal Billing Plan ID for Study & Preach Pro monthly plan |
+| `PAYPAL_PLAN_ID_ANNUAL` | Optional | PayPal Billing Plan ID for Study & Preach Pro annual plan |
+| `PAYPAL_WEBHOOK_ID` | Optional | PayPal Webhook ID for verifying subscription lifecycle webhooks |
 
 ### 3. Configure Firebase & Deploy Security Rules
 
@@ -102,7 +104,7 @@ All components read Scripture exclusively through `getScriptureRepository()` (`S
 
 - **Lampstand Free (Always Free)**: Bible reader & parallel translations, all reading plans & gentle streaks, offline notes & highlights + Markdown export, Start Here lessons & Bible overview, prayer journal, small groups, and 5 Ask AI questions per day.
 - **Study & Preach Pro**: Unlimited Ask AI questions, Advanced Study Workbench (interlinear, word study, commentaries, lesson handouts), Sermon Workbench & offline Preaching Mode, and formatted exports (PDF, bulletin insert, PPTX/Google Slides).
-- Includes server-side Stripe placeholder endpoints (`GET /api/billing/status`, `POST /api/billing/checkout`) and a one-click local Pro preview toggle so reviewers can test both tiers immediately.
+- Includes server-side PayPal Subscriptions endpoints (`GET /api/billing/status`, `POST /api/billing/checkout`, `POST /api/billing/paypal/verify`) with automatic preview placeholder mode when secrets are unset and a one-click local Pro preview toggle so reviewers can test both tiers immediately.
 
 ### Privacy-Respecting Analytics Plan (`src/core/analytics/privacyAnalytics.ts`)
 
@@ -124,7 +126,7 @@ All components read Scripture exclusively through `getScriptureRepository()` (`S
 ## Remaining TODOs for Full Production Launch
 
 - [ ] **Full 66-Book Bible Corpus Adapter**: Plug a full licensed/public-domain 66-book Bible API or compressed IndexedDB pack (WEB, KJV, BSB, plus optional licensed translations) into `ScriptureRepository`.
-- [ ] **Live Stripe Billing & Webhooks**: Install the `stripe` Node SDK in `server.ts`, create real Stripe Checkout & Billing Portal sessions in `POST /api/billing/checkout`, and add a verified webhook endpoint updating `users/{uid}.subscriptionTier` via Firebase Admin SDK (removing client-side tier preview writes from `firestore.rules`).
+- [ ] **PayPal Webhooks & Server-Side Tier Fulfillment**: Add a verified PayPal webhook endpoint (`/v1/notifications/verify-webhook-signature`) updating `users/{uid}.subscriptionTier` via Firebase Admin SDK on `BILLING.SUBSCRIPTION.ACTIVATED` / `CANCELLED` / `SUSPENDED` events, and remove client-side tier preview writes from `firestore.rules`.
 - [ ] **Expanded Study Corpus**: Replace starter mock commentary, Bible dictionary, cross-reference, and Strong’s interlinear datasets with full open-licensed corpora (e.g., OpenScriptures Hebrew/Greek lexicons, Treasury of Scripture Knowledge).
 - [ ] **Upgraded Chapter Audio**: Swap the Web Speech API TTS placeholder for studio or neural Bible audio streams with verse-level timestamp synchronization and Media Session API lock-screen controls.
 - [ ] **Illustration Library**: Complete the Preach-mode Illustration Library tab (currently a roadmap preview) with full Firestore CRUD and one-tap sermon insertion.

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -32,6 +32,8 @@ type GroupDetailTab = 'study' | 'notes' | 'prayers' | 'mentor' | 'leader';
 interface GroupsViewProps {
   translationId: TranslationId;
   studyOutlines: StudyOutline[];
+  initialInviteCode?: string | null;
+  onConsumeInitialInviteCode?: () => void;
   onOpenAuth: () => void;
   onOpenSettings: () => void;
   onOpenPassage: (ref: VerseRef) => void;
@@ -42,6 +44,8 @@ interface GroupsViewProps {
 export function GroupsView({
   translationId,
   studyOutlines,
+  initialInviteCode,
+  onConsumeInitialInviteCode,
   onOpenAuth,
   onOpenSettings,
   onOpenPassage,
@@ -116,6 +120,13 @@ export function GroupsView({
   const [inviteInput, setInviteInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+
+  useEffect(() => {
+    if (!initialInviteCode || !firebaseUser || needsEmailVerification) return;
+    setInviteInput(initialInviteCode);
+    setJoinOpen(true);
+    onConsumeInitialInviteCode?.();
+  }, [initialInviteCode, firebaseUser, needsEmailVerification, onConsumeInitialInviteCode]);
 
   if (!firebaseUser || needsEmailVerification) {
     return (
