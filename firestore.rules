@@ -914,8 +914,8 @@ service cloud.firestore {
 
     // 2. Small Groups & Opt-in Shared Content
     match /groups/{groupId} {
-      allow get: if isSignedIn() && isValidId(groupId) && isGroupMember(groupId);
-      allow list: if false;
+      allow get: if isSignedIn() && isValidId(groupId) && (isGroupMember(groupId) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isVerifiedUser() &&
         isValidId(groupId) &&
         isValidGroup(incoming()) &&

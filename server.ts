@@ -12,6 +12,46 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+// Audio TTS requires v1beta on @google/genai
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+const STUDIO_VOICES = new Set(['Kore', 'Charon', 'Fenrir', 'Zephyr', 'Puck']);
+const READING_STYLE_PROMPTS: Record<string, string> = {
+  calm: 'Calm, warm, reverent Scripture reading at a steady, natural pace',
+  devotional: 'Soft, unhurried, meditative devotional reading with gentle pauses',
+  clear: 'Clear, articulate, accessible reading ideal for Bible study and teaching',
+  dramatic: 'Expressive, dignified storytelling reading suited to biblical narrative',
+};
+
+const ttsCache = new Map<string, string>();
+const TTS_CACHE_MAX_ITEMS = 80;
+const ttsRateMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkTtsRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = ttsRateMap.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    if (ttsRateMap.size > 500) {
+      for (const [k, v] of ttsRateMap.entries()) {
+        if (now >= v.resetAt) ttsRateMap.delete(k);
+      }
+    }
+    ttsRateMap.set(ip, { count: 1, resetAt: now + 10 * 60_000 });
+    return true;
+  }
+  if (entry.count >= 150) return false;
+  entry.count += 1;
+  return true;
+}
+
 // Valid canonical 66-book USFM IDs used throughout Lampstand
 const VALID_BOOK_IDS = new Set([
   'GEN', 'EXO', 'LEV', 'NUM', 'DEU', 'JOS', 'JDG', 'RUT', '1SA', '2SA',
@@ -319,6 +359,10 @@ async function startServer() {
   });
   app.use(express.json({ limit: '64kb' }));
 
+  const serverStartedAt = Date.now();
+  let askRequestsSinceBoot = 0;
+  let billingCheckoutAttemptsSinceBoot = 0;
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
   });
@@ -429,7 +473,45 @@ async function startServer() {
     });
   });
 
+  app.get('/api/admin/system-stats', (req: Request, res: Response) => {
+    const clientKey = req.ip || 'unknown';
+    if (!checkBillingRateLimit(`stats:${clientKey}`)) {
+      res.status(429).json({ error: 'Too many requests.' });
+      return;
+    }
+    const cfg = getPayPalConfig();
+    const paypalConfigured = Boolean(
+      cfg.clientId && cfg.clientSecret && (cfg.planMonthly || cfg.planAnnual)
+    );
+    const rawGemini = process.env.GEMINI_API_KEY?.trim() || '';
+    const geminiConfigured = Boolean(rawGemini && rawGemini !== 'MY_GEMINI_API_KEY');
+    const mem = process.memoryUsage();
+    res.json({
+      ok: true,
+      serverTimeIso: new Date().toISOString(),
+      startedAtIso: new Date(serverStartedAt).toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+      environment: IS_PROD ? 'production' : 'development',
+      nodeVersion: process.version,
+      memoryRssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
+      memoryHeapUsedMb: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
+      services: {
+        geminiConfigured,
+        paypalConfigured,
+        paypalEnvironment: cfg.environment,
+        paypalMonthlyPlanConfigured: Boolean(cfg.planMonthly),
+        paypalAnnualPlanConfigured: Boolean(cfg.planAnnual),
+        paypalWebhookConfigured: Boolean(process.env.PAYPAL_WEBHOOK_ID?.trim()),
+      },
+      sessionMetrics: {
+        askRequestsSinceBoot,
+        billingCheckoutAttemptsSinceBoot,
+      },
+    });
+  });
+
   app.post('/api/billing/checkout', async (req: Request, res: Response) => {
+    billingCheckoutAttemptsSinceBoot += 1;
     const clientKey = req.ip || 'unknown';
     if (!checkBillingRateLimit(clientKey)) {
       res.status(429).json({
@@ -591,7 +673,107 @@ async function startServer() {
     }
   });
 
+  app.post('/api/audio/tts', async (req: Request, res: Response) => {
+    const clientKey = req.ip || 'unknown';
+    if (!checkTtsRateLimit(clientKey)) {
+      res.status(429).json({
+        error: 'Audio narration limit reached for now. Switch to Device Voice (Offline) or try again shortly.',
+      });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      res.status(503).json({
+        error: 'Studio voices require a Gemini API key on the server. Using Device Voice instead.',
+      });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    const rawText = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (!rawText || rawText.length > 1200) {
+      res.status(400).json({ error: 'Text must be between 1 and 1,200 characters.' });
+      return;
+    }
+
+    const rawVoice = typeof body?.voice === 'string' ? body.voice.trim() : 'Kore';
+    const voice = STUDIO_VOICES.has(rawVoice) ? rawVoice : 'Kore';
+
+    const rawStyle = typeof body?.style === 'string' ? body.style.trim() : 'calm';
+    const styleKey = rawStyle in READING_STYLE_PROMPTS ? rawStyle : 'calm';
+    const stylePrompt = READING_STYLE_PROMPTS[styleKey];
+
+    const cacheKey = `${voice}|${styleKey}|${rawText}`;
+    const cached = ttsCache.get(cacheKey);
+    if (cached) {
+      res.json({
+        audioBase64: cached,
+        mimeType: 'audio/wav',
+        voice,
+        style: styleKey,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: rawText,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: stylePrompt,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: 'en-US',
+              voice,
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audioData = interaction.output_audio?.data;
+      if (!audioData) {
+        res.status(502).json({ error: 'Studio voice did not return audio data.' });
+        return;
+      }
+
+      if (ttsCache.size >= TTS_CACHE_MAX_ITEMS) {
+        const oldestKey = ttsCache.keys().next().value;
+        if (oldestKey) ttsCache.delete(oldestKey);
+      }
+      ttsCache.set(cacheKey, audioData);
+
+      res.json({
+        audioBase64: audioData,
+        mimeType: interaction.output_audio?.mime_type || 'audio/wav',
+        voice,
+        style: styleKey,
+        cached: false,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.includes('429')
+          ? 'Studio voice quota is busy right now. Falling back to Device Voice.'
+          : 'Studio voice is temporarily unavailable. Falling back to Device Voice.';
+      res.status(502).json({ error: message });
+    }
+  });
+
   app.post('/api/ask', async (req: Request, res: Response) => {
+    askRequestsSinceBoot += 1;
     const clientKey = req.ip || 'unknown';
     if (!checkAskRateLimit(clientKey)) {
       res.status(429).json({
