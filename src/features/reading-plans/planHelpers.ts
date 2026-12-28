@@ -157,10 +157,29 @@ export interface PlanPaceSummary {
   nextUnreadDay: number;
   daysBehind: number;
   effectiveStartKey: string;
+  isWeekly: boolean;
+  unitLabel: 'Day' | 'Week';
+  unitPlural: 'days' | 'weeks';
+}
+
+export function getPlanUnitLabels(plan: Pick<ReadingPlan, 'cadence'>): {
+  isWeekly: boolean;
+  unitLabel: 'Day' | 'Week';
+  unitPlural: 'days' | 'weeks';
+  minutesSuffix: 'min/day' | 'min/week';
+} {
+  const isWeekly = plan.cadence === 'weekly';
+  return {
+    isWeekly,
+    unitLabel: isWeekly ? 'Week' : 'Day',
+    unitPlural: isWeekly ? 'weeks' : 'days',
+    minutesSuffix: isWeekly ? 'min/week' : 'min/day',
+  };
 }
 
 export function computePlanPace(plan: ReadingPlan, progress?: PlanProgress): PlanPaceSummary {
   const todayKey = toLocalDateKey(new Date());
+  const { isWeekly, unitLabel, unitPlural } = getPlanUnitLabels(plan);
   if (!progress) {
     return {
       completedCount: 0,
@@ -170,6 +189,9 @@ export function computePlanPace(plan: ReadingPlan, progress?: PlanProgress): Pla
       nextUnreadDay: 1,
       daysBehind: 0,
       effectiveStartKey: todayKey,
+      isWeekly,
+      unitLabel,
+      unitPlural,
     };
   }
 
@@ -178,8 +200,9 @@ export function computePlanPace(plan: ReadingPlan, progress?: PlanProgress): Pla
   const effectiveStartKey =
     progress.adjustedStartDate ?? toLocalDateKey(new Date(progress.startedAt));
 
-  const elapsed = Math.max(0, daysBetweenDateKeys(effectiveStartKey, todayKey));
-  const expectedDay = Math.min(plan.durationDays, elapsed + 1);
+  const elapsedDays = Math.max(0, daysBetweenDateKeys(effectiveStartKey, todayKey));
+  const elapsedSteps = isWeekly ? Math.floor(elapsedDays / 7) : elapsedDays;
+  const expectedDay = Math.min(plan.durationDays, elapsedSteps + 1);
 
   const nextUnreadDay =
     plan.days.find((d) => !completedSet.has(d.dayNumber) && !skippedSet.has(d.dayNumber))
@@ -196,6 +219,9 @@ export function computePlanPace(plan: ReadingPlan, progress?: PlanProgress): Pla
     nextUnreadDay,
     daysBehind,
     effectiveStartKey,
+    isWeekly,
+    unitLabel,
+    unitPlural,
   };
 }
 

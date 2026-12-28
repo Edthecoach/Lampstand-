@@ -1,4 +1,7 @@
 import type { ReadingPlan, ReadingPlanDay, ReadingPlanPassage } from '../../core/types/models';
+import { FIFTY_TWO_WEEK_STUDY_PLAN } from './fiftyTwoWeekStudy';
+
+export { FIFTY_TWO_WEEK_STUDY_ID, FIFTY_TWO_WEEK_STUDY_PLAN, STUDY_QUARTERS } from './fiftyTwoWeekStudy';
 
 /**
  * 1. New Believer 14-Day Plan
@@ -430,6 +433,7 @@ function buildBibleInAYear365Days(): ReadingPlanDay[] {
 }
 
 export const CURATED_READING_PLANS: ReadingPlan[] = [
+  FIFTY_TWO_WEEK_STUDY_PLAN,
   {
     id: 'new-believer-14-day',
     title: 'New Believer 14-Day Plan',

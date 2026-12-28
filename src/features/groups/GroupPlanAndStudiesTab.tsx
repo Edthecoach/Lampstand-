@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { CURATED_READING_PLANS } from '../reading-plans/curatedPlans';
+import { getPlanUnitLabels } from '../reading-plans/planHelpers';
 import { getScriptureRepository } from '../../core/scripture';
 import {
   formatVerseRef,
@@ -84,6 +85,10 @@ export function GroupPlanAndStudiesTab({
     () => CURATED_READING_PLANS.find((p) => p.id === group.activePlanId) ?? null,
     [group.activePlanId]
   );
+
+  const planUnits = activePlan
+    ? getPlanUnitLabels(activePlan)
+    : { isWeekly: false, unitLabel: 'Day' as const, unitPlural: 'days' as const, minutesSuffix: 'min/day' as const };
 
   const currentDayNum = Math.max(
     1,
@@ -174,8 +179,9 @@ export function GroupPlanAndStudiesTab({
             </h2>
             {activePlan && (
               <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">
-                Day {currentDayNum} of {activePlan.durationDays} · ~{activePlan.estimatedMinutesPerDay}{' '}
-                min/day · Your check-ins: {currentMember?.completedPlanDays ?? 0}
+                {planUnits.unitLabel} {currentDayNum} of {activePlan.durationDays} · ~
+                {activePlan.estimatedMinutesPerDay} {planUnits.minutesSuffix} · Your check-ins:{' '}
+                {currentMember?.completedPlanDays ?? 0}
               </p>
             )}
           </div>
@@ -196,13 +202,33 @@ export function GroupPlanAndStudiesTab({
         {activePlan && activeDay ? (
           <div className="mt-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[var(--border-subtle)]">
-              <div>
+              <div className="space-y-1">
+                {(activeDay.unitTitle || activeDay.memoryVerse) && (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {activeDay.quarter ? `Quarter ${activeDay.quarter}` : null}
+                    {activeDay.quarter && activeDay.unitTitle ? ' · ' : null}
+                    {activeDay.unitTitle}
+                    {activeDay.memoryVerse ? ` · Key verse: ${activeDay.memoryVerse}` : null}
+                  </p>
+                )}
                 <h3 className="text-base font-medium text-[var(--text-primary)]">
-                  Day {activeDay.dayNumber}: {activeDay.title}
+                  {planUnits.unitLabel} {activeDay.dayNumber}: {activeDay.title}
                 </h3>
-                {activeDay.reflectionPrompt && (
-                  <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">
-                    {activeDay.reflectionPrompt}
+                {activeDay.bigIdea ? (
+                  <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+                    <span className="font-medium text-[var(--text-muted)] mr-1.5">Big idea:</span>
+                    {activeDay.bigIdea}
+                  </p>
+                ) : (
+                  activeDay.reflectionPrompt && (
+                    <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">
+                      {activeDay.reflectionPrompt}
+                    </p>
+                  )
+                )}
+                {activeDay.studyNotes && (
+                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {activeDay.studyNotes}
                   </p>
                 )}
               </div>
@@ -213,7 +239,7 @@ export function GroupPlanAndStudiesTab({
                     type="button"
                     disabled={currentDayNum <= 1}
                     onClick={() => void onSetPlanDay(currentDayNum - 1)}
-                    aria-label="Previous plan day"
+                    aria-label={`Previous plan ${planUnits.unitLabel.toLowerCase()}`}
                     className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
                   >
                     <ChevronLeft className="w-4 h-4" />
@@ -222,7 +248,7 @@ export function GroupPlanAndStudiesTab({
                     type="button"
                     disabled={currentDayNum >= activePlan.durationDays}
                     onClick={() => void onSetPlanDay(currentDayNum + 1)}
-                    aria-label="Next plan day"
+                    aria-label={`Next plan ${planUnits.unitLabel.toLowerCase()}`}
                     className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
                   >
                     <ChevronRight className="w-4 h-4" />
@@ -230,6 +256,27 @@ export function GroupPlanAndStudiesTab({
                 </div>
               )}
             </div>
+
+            {activeDay.discussionQuestions && activeDay.discussionQuestions.length > 0 && (
+              <div className="p-4 rounded-xl bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  This week’s discussion questions
+                </p>
+                <ol className="list-decimal pl-5 space-y-1 text-sm text-[var(--text-primary)]">
+                  {activeDay.discussionQuestions.map((q, qIdx) => (
+                    <li key={qIdx} className="leading-relaxed">
+                      {q}
+                    </li>
+                  ))}
+                </ol>
+                {activeDay.prayerFocus && (
+                  <p className="text-xs text-[var(--text-secondary)] pt-1.5 border-t border-[var(--border-subtle)]">
+                    <span className="font-medium text-[var(--text-primary)]">Prayer focus: </span>
+                    {activeDay.prayerFocus}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Today's passages rendered verbatim from ScriptureRepository */}
             <div className="space-y-3">
@@ -274,8 +321,52 @@ export function GroupPlanAndStudiesTab({
                 className="min-h-[42px] px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] text-sm font-medium inline-flex items-center gap-2 hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
               >
                 <Check className="w-4 h-4" />
-                {justCheckedIn ? 'Reading logged for today' : 'Mark today’s reading done'}
+                {justCheckedIn
+                  ? `${planUnits.isWeekly ? 'Week' : 'Reading'} logged`
+                  : planUnits.isWeekly
+                    ? `Mark Week ${activeDay.dayNumber} done`
+                    : 'Mark today’s reading done'}
               </button>
+
+              {isLeader && planUnits.isWeekly && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    const primary = activeDay.passages[0];
+                    if (!primary) return;
+                    setBusy(true);
+                    try {
+                      await onShareStudy({
+                        title: `Week ${activeDay.dayNumber}: ${activeDay.title}`,
+                        primaryText: {
+                          bookId: primary.bookId,
+                          chapter: primary.chapter,
+                          verseStart: primary.verseStart ?? 1,
+                          verseEnd: primary.verseEnd,
+                        },
+                        bigIdea: activeDay.bigIdea || activeDay.reflectionPrompt,
+                        summary: [
+                          activeDay.studyNotes,
+                          activeDay.prayerFocus ? `Prayer focus: ${activeDay.prayerFocus}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join('\n\n') || undefined,
+                        discussionQuestions:
+                          activeDay.discussionQuestions && activeDay.discussionQuestions.length > 0
+                            ? activeDay.discussionQuestions
+                            : [activeDay.reflectionPrompt],
+                      });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl border border-[var(--border-subtle)] text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+                >
+                  <Plus className="w-4 h-4 text-[var(--accent)]" />
+                  Post Week {activeDay.dayNumber} to Shared Studies
+                </button>
+              )}
 
               {onStartPersonalPlan && (
                 <button
@@ -428,6 +519,7 @@ export function GroupPlanAndStudiesTab({
         <div className="space-y-3">
           {CURATED_READING_PLANS.map((plan) => {
             const isSelected = plan.id === group.activePlanId;
+            const units = getPlanUnitLabels(plan);
             return (
               <div
                 key={plan.id}
@@ -441,7 +533,8 @@ export function GroupPlanAndStudiesTab({
                     )}
                   </p>
                   <p className="text-xs text-[var(--text-muted)] mt-0.5 tabular-nums">
-                    {plan.durationDays} days · ~{plan.estimatedMinutesPerDay} min/day
+                    {plan.durationDays} {units.unitPlural} · ~{plan.estimatedMinutesPerDay}{' '}
+                    {units.minutesSuffix}
                   </p>
                   <p className="text-xs text-[var(--text-secondary)] mt-1.5 leading-relaxed">
                     {plan.description}
@@ -461,7 +554,7 @@ export function GroupPlanAndStudiesTab({
                   }}
                   className="min-h-[40px] px-4 rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] text-xs font-medium hover:opacity-90 whitespace-nowrap shrink-0"
                 >
-                  {isSelected ? 'Restart Day 1' : 'Select plan'}
+                  {isSelected ? `Restart ${units.unitLabel} 1` : 'Select plan'}
                 </button>
               </div>
             );

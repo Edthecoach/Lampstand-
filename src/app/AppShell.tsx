@@ -35,6 +35,7 @@ import { useBookmarks } from '../features/bookmarks/useBookmarks';
 import { useNotes } from '../features/notes/useNotes';
 import { NotesLibraryView } from '../features/notes/NotesLibraryView';
 import { ReadingPlansView } from '../features/reading-plans/ReadingPlansView';
+import { FIFTY_TWO_WEEK_STUDY_ID } from '../features/reading-plans/curatedPlans';
 import { usePlanProgress } from '../features/reading-plans/usePlanProgress';
 import {
   readReminderSettings,
@@ -158,6 +159,7 @@ function AppShellInner() {
   const [learnDeepLink, setLearnDeepLink] = useState<LearnDeepLink | null>(null);
   const [studyDeepLink, setStudyDeepLink] = useState<StudyDeepLink | null>(null);
   const [pendingGroupInviteCode, setPendingGroupInviteCode] = useState<string | null>(null);
+  const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
   const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
@@ -1063,6 +1065,10 @@ function AppShellInner() {
               onToggleLessonComplete={toggleLessonComplete}
               onOpenPassage={handleOpenPassage}
               onNavigateAppTab={(tab) => selectTab(tab)}
+              onOpen52WeekStudy={() => {
+                setPendingPlanId(FIFTY_TWO_WEEK_STUDY_ID);
+                selectTab('plans', '52-Week Bible Study');
+              }}
             />
           )}
 
@@ -1091,6 +1097,8 @@ function AppShellInner() {
               progressByPlan={progressByPlan}
               gentleStreak={gentleStreak}
               reminderSettings={reminderSettings}
+              initialPlanId={pendingPlanId}
+              onConsumeInitialPlanId={() => setPendingPlanId(null)}
               onUpdateReminderSettings={handleUpdateReminderSettings}
               onStartPlan={startPlan}
               onToggleDay={async (plan, dayNumber) => {
@@ -1103,6 +1111,10 @@ function AppShellInner() {
               onTogglePausePlan={togglePausePlan}
               onResetPlan={resetPlan}
               onOpenPassage={handleOpenPassage}
+              onAskAboutPassage={(ref) => {
+                setAskFocusedVerseRef(ref);
+                selectTab('ask', 'Ask');
+              }}
             />
           )}
 

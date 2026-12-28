@@ -201,6 +201,13 @@ export interface ReadingPlanDay {
   title: string;
   passages: ReadingPlanPassage[];
   reflectionPrompt: string;
+  quarter?: 1 | 2 | 3 | 4;
+  unitTitle?: string;
+  memoryVerse?: string;
+  bigIdea?: string;
+  studyNotes?: string;
+  discussionQuestions?: string[];
+  prayerFocus?: string;
 }
 
 // 6. ReadingPlan
@@ -211,8 +218,9 @@ export interface ReadingPlan {
   description: string;
   recommendedMode: AppMode;
   durationDays: number;
+  cadence?: 'daily' | 'weekly';
   estimatedMinutesPerDay?: number;
-  category: 'foundations' | 'gospels' | 'psalms' | 'whole-bible' | 'topical';
+  category: 'foundations' | 'gospels' | 'psalms' | 'whole-bible' | 'weekly-study' | 'topical';
   days: ReadingPlanDay[];
   isOfficial: boolean;
   createdBy?: string;

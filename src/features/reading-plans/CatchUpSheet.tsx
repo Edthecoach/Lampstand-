@@ -33,6 +33,9 @@ export function CatchUpSheet({
     .map((d) => d.dayNumber);
 
   const isPaused = progress.status === 'paused';
+  const unit = pace.unitLabel;
+  const units = pace.unitPlural;
+  const unitLower = unit.toLowerCase();
 
   return (
     <Sheet
@@ -44,8 +47,8 @@ export function CatchUpSheet({
       <div className="space-y-4">
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
           {pace.daysBehind > 0
-            ? `Your plan calendar is on Day ${pace.expectedDay}, and your next unread reading is Day ${pace.nextUnreadDay}. Choose whichever rhythm feels most peaceful right now.`
-            : `You are currently on Day ${pace.nextUnreadDay} of ${plan.durationDays}. You can adjust your pace, double up gently, or pause anytime.`}
+            ? `Your plan calendar is on ${unit} ${pace.expectedDay}, and your next unread study is ${unit} ${pace.nextUnreadDay}. Choose whichever rhythm feels most peaceful right now.`
+            : `You are currently on ${unit} ${pace.nextUnreadDay} of ${plan.durationDays}. You can adjust your pace, double up gently, or pause anytime.`}
         </p>
 
         <div className="space-y-2.5">
@@ -61,10 +64,10 @@ export function CatchUpSheet({
             <CalendarClock className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <p className="text-sm font-semibold text-[var(--text-primary)]">
-                Shift schedule so Day {pace.nextUnreadDay} is today
+                Shift schedule so {unit} {pace.nextUnreadDay} is {pace.isWeekly ? 'this week' : 'today'}
               </p>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Keep every reading in order and reset the calendar gently—no backlog, no missed days.
+                Keep every study in order and reset the calendar gently—no backlog, no missed {units}.
               </p>
             </div>
           </button>
@@ -82,16 +85,16 @@ export function CatchUpSheet({
               <CheckCheck className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  Mark Days {nextTwoUnread[0]} &amp; {nextTwoUnread[1]} complete together
+                  Mark {unit}s {nextTwoUnread[0]} &amp; {nextTwoUnread[1]} complete together
                 </p>
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  Read two days in one unhurried sitting and check both off in one tap.
+                  Complete two {units} in one unhurried sitting and check both off in one tap.
                 </p>
               </div>
             </button>
           )}
 
-          {/* Option 3: Jump ahead to today's calendar day */}
+          {/* Option 3: Jump ahead to today's calendar day/week */}
           {pace.daysBehind > 0 && (
             <button
               type="button"
@@ -104,10 +107,10 @@ export function CatchUpSheet({
               <FastForward className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  Jump ahead to Day {pace.expectedDay}
+                  Jump ahead to {unit} {pace.expectedDay}
                 </p>
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  Set earlier days aside for now so you can walk with today’s reading immediately. You can still revisit skipped days anytime.
+                  Set earlier {units} aside for now so you can walk with {pace.isWeekly ? 'this week’s' : 'today’s'} {unitLower} immediately. You can still revisit skipped {units} anytime.
                 </p>
               </div>
             </button>

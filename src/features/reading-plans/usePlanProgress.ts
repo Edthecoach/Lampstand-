@@ -277,8 +277,9 @@ export function usePlanProgress() {
 
       const pace = computePlanPace(plan, existing);
       const todayKey = toLocalDateKey(new Date());
-      // Set adjustedStartDate so that nextUnreadDay lands on today
-      const adjustedStartDate = addDaysToDateKey(todayKey, -(pace.nextUnreadDay - 1));
+      const daysPerStep = plan.cadence === 'weekly' ? 7 : 1;
+      // Set adjustedStartDate so that nextUnreadDay lands on today/this week
+      const adjustedStartDate = addDaysToDateKey(todayKey, -(pace.nextUnreadDay - 1) * daysPerStep);
       const now = new Date().toISOString();
 
       if (!uid) {
@@ -328,7 +329,8 @@ export function usePlanProgress() {
       }
       const skippedDays = Array.from(skippedSet).sort((a, b) => a - b);
       const todayKey = toLocalDateKey(new Date());
-      const adjustedStartDate = addDaysToDateKey(todayKey, -(clampedTarget - 1));
+      const daysPerStep = plan.cadence === 'weekly' ? 7 : 1;
+      const adjustedStartDate = addDaysToDateKey(todayKey, -(clampedTarget - 1) * daysPerStep);
       const now = new Date().toISOString();
 
       if (!uid) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Compass, Map } from 'lucide-react';
+import { CalendarDays, Compass, Map } from 'lucide-react';
 import type { LessonProgress, VerseRef } from '../../core/types/models';
 import { StartHereView } from './StartHereView';
 import { BibleOverviewView, type OverviewDeepLink } from './BibleOverviewView';
@@ -21,6 +21,7 @@ interface LearnHubViewProps {
   onToggleLessonComplete: (lessonId: string, forceCompleted?: boolean) => Promise<void>;
   onOpenPassage: (ref: VerseRef) => void;
   onNavigateAppTab: (tab: 'prayer' | 'groups' | 'plans') => void;
+  onOpen52WeekStudy?: () => void;
 }
 
 export function LearnHubView({
@@ -32,6 +33,7 @@ export function LearnHubView({
   onToggleLessonComplete,
   onOpenPassage,
   onNavigateAppTab,
+  onOpen52WeekStudy,
 }: LearnHubViewProps) {
   const [activeTab, setActiveTab] = useState<LearnTopTab>(deepLink?.tab ?? 'start-here');
   const [initialLessonId, setInitialLessonId] = useState<string | null>(deepLink?.lessonId ?? null);
@@ -103,9 +105,21 @@ export function LearnHubView({
           </button>
         </div>
 
-        <p className="text-xs text-[var(--text-muted)]">
-          Plain-language guides · Scripture rendered live from public-domain sources
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          {onOpen52WeekStudy && (
+            <button
+              type="button"
+              onClick={onOpen52WeekStudy}
+              className="min-h-[40px] px-3.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] hover:bg-[var(--bg-hover)] text-xs font-medium text-[var(--accent)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              <span>52-Week Bible Study</span>
+            </button>
+          )}
+          <p className="text-xs text-[var(--text-muted)]">
+            Plain-language guides · Scripture rendered live from public-domain sources
+          </p>
+        </div>
       </div>
 
       {activeTab === 'start-here' ? (
