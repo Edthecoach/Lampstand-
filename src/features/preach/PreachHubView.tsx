@@ -3,6 +3,7 @@ import {
   Cloud,
   CloudOff,
   FileEdit,
+  LayoutList,
   Library,
   Plus,
   RefreshCw,
@@ -20,6 +21,7 @@ import { PulpitView } from './PulpitView';
 import { SermonArchiveView } from './SermonArchiveView';
 import { SermonEditorView } from './SermonEditorView';
 import { SermonExportSheet } from './SermonExportSheet';
+import { SermonOutlineBuilderView } from './SermonOutlineBuilderView';
 import { SermonTypesGuideView } from './SermonTypesGuideView';
 import type { SermonTypeId } from './sermonTypesData';
 import {
@@ -77,7 +79,7 @@ export function PreachHubView({
 }: PreachHubViewProps) {
   const repo = getScriptureRepository();
 
-  const [tab, setTab] = useState<'archive' | 'editor' | 'types'>('archive');
+  const [tab, setTab] = useState<'archive' | 'outline' | 'editor' | 'types'>('archive');
   const [selectedSermonId, setSelectedSermonId] = useState<string | null>(
     initialSelectedSermonId ?? null
   );
@@ -87,20 +89,23 @@ export function PreachHubView({
   useEffect(() => {
     if (!initialSelectedSermonId) return;
     setSelectedSermonId(initialSelectedSermonId);
-    setTab('editor');
+    setTab('outline');
     onConsumeInitialSermonId?.();
   }, [initialSelectedSermonId, onConsumeInitialSermonId]);
 
   const selectedSermon =
     sermons.find((s) => s.id === selectedSermonId) ?? sermons[0] ?? null;
 
-  const handleStartSermonOfType = async (typeId: SermonTypeId) => {
+  const handleStartSermonOfType = async (
+    typeId: SermonTypeId,
+    destination: 'outline' | 'editor' = 'outline'
+  ) => {
     const created = await onCreateSermon(buildTypedSermonDraft(typeId, speakerName));
     setSelectedSermonId(created.id);
-    setTab('editor');
+    setTab(destination);
   };
 
-  const handleCreateNew = async () => {
+  const handleCreateNew = async (destination: 'outline' | 'editor' = 'editor') => {
     const book = repo.getBook(currentBookId);
     const created = await onCreateSermon(
       buildBlankSermonDraft(
@@ -111,7 +116,7 @@ export function PreachHubView({
       )
     );
     setSelectedSermonId(created.id);
-    setTab('editor');
+    setTab(destination);
   };
 
   const handleLoadSamples = async () => {
@@ -228,9 +233,9 @@ export function PreachHubView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div
-            className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
             role="tablist"
             aria-label="Sermons workspace view"
           >
@@ -247,6 +252,20 @@ export function PreachHubView({
             >
               <Library className="w-3.5 h-3.5" />
               <span>Archive</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'outline'}
+              onClick={() => setTab('outline')}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                tab === 'outline'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <LayoutList className="w-3.5 h-3.5" />
+              <span>Outline Builder</span>
             </button>
             <button
               type="button"
@@ -281,7 +300,7 @@ export function PreachHubView({
 
           <button
             type="button"
-            onClick={() => void handleCreateNew()}
+            onClick={() => void handleCreateNew('outline')}
             className="min-h-[42px] px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-foreground)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <Plus className="w-4 h-4" />
@@ -291,11 +310,28 @@ export function PreachHubView({
       </header>
 
       {/* Active Workspace Tab */}
-      {tab === 'types' ? (
+      {tab === 'outline' ? (
+        <SermonOutlineBuilderView
+          sermons={sermons}
+          activeSermon={selectedSermon}
+          translationId={translationId}
+          onSelectSermon={(id) => setSelectedSermonId(id)}
+          onCreateBlankSermon={() => handleCreateNew('outline')}
+          onCreateTypedSermon={(typeId) => handleStartSermonOfType(typeId, 'outline')}
+          onSaveSermon={onUpdateSermon}
+          onOpenManuscript={(sermon) => {
+            setSelectedSermonId(sermon.id);
+            setTab('editor');
+          }}
+          onEnterPulpit={handleEnterPulpit}
+          onOpenExport={(sermon) => setExportSermon(sermon)}
+          onOpenPassage={onOpenPassage}
+        />
+      ) : tab === 'types' ? (
         <SermonTypesGuideView
           translationId={translationId}
           onOpenPassage={onOpenPassage}
-          onStartSermonOfType={(typeId) => void handleStartSermonOfType(typeId)}
+          onStartSermonOfType={(typeId) => void handleStartSermonOfType(typeId, 'outline')}
         />
       ) : tab === 'archive' || !selectedSermon ? (
         <SermonArchiveView
@@ -305,7 +341,7 @@ export function PreachHubView({
           offlineReadySermonIds={offlineReadySermonIds}
           translationId={translationId}
           studyOutlines={studyOutlines}
-          onCreateNew={() => void handleCreateNew()}
+          onCreateNew={() => void handleCreateNew('outline')}
           onLoadSamples={() => void handleLoadSamples()}
           onImportFromStudyOutline={(outline) => void handleImportStudyOutline(outline)}
           onSelectEdit={(sermon) => {
@@ -335,6 +371,7 @@ export function PreachHubView({
             await onCacheSermonOffline(sermon, translationId);
           }}
           onBackToArchive={() => setTab('archive')}
+          onOpenOutlineBuilder={() => setTab('outline')}
           onOpenPassage={onOpenPassage}
         />
       )}

@@ -7,6 +7,7 @@ import {
   Check,
   CloudDownload,
   Download,
+  LayoutList,
   Play,
   Plus,
   Save,
@@ -39,6 +40,7 @@ interface SermonEditorViewProps {
   onOpenExport: (sermon: Sermon) => void;
   onCacheOffline: (sermon: Sermon) => Promise<void>;
   onBackToArchive: () => void;
+  onOpenOutlineBuilder?: () => void;
   onOpenPassage: (ref: VerseRef) => void;
 }
 
@@ -60,6 +62,7 @@ export function SermonEditorView({
   onOpenExport,
   onCacheOffline,
   onBackToArchive,
+  onOpenOutlineBuilder,
   onOpenPassage,
 }: SermonEditorViewProps) {
   const repo = getScriptureRepository();
@@ -232,6 +235,19 @@ export function SermonEditorView({
             <ArrowLeft className="w-4 h-4" />
             <span>Archive</span>
           </button>
+          {onOpenOutlineBuilder && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (dirty) await handleSave();
+                onOpenOutlineBuilder();
+              }}
+              className="min-h-[38px] px-3 rounded-xl border border-[var(--border-subtle)] hover:border-[var(--accent)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <LayoutList className="w-4 h-4 text-[var(--accent)]" />
+              <span>Outline Builder</span>
+            </button>
+          )}
           <span className="text-xs text-[var(--text-muted)] truncate hidden sm:inline tabular-nums">
             {blocks.length} blocks · ~{totalBlockMinutes}m paced / {estimatedMinutes}m target
           </span>

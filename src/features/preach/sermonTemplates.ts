@@ -57,6 +57,7 @@ export function buildBlankSermonDraft(
       {
         id: makeBlockId(),
         type: 'heading',
+        section: 'introduction',
         label: 'Opening',
         content: 'Welcome & Introduction',
         durationMinutes: 4,
@@ -64,6 +65,7 @@ export function buildBlankSermonDraft(
       {
         id: makeBlockId(),
         type: 'scripture',
+        section: 'introduction',
         label: 'Primary Text',
         verseRef: primaryText,
         durationMinutes: 3,
@@ -71,6 +73,7 @@ export function buildBlankSermonDraft(
       {
         id: makeBlockId(),
         type: 'point',
+        section: 'main_body',
         label: 'Point 1',
         content:
           'Introduce the central movement of the passage in clear, pastoral language that anchors listeners in the text itself.',
@@ -78,15 +81,8 @@ export function buildBlankSermonDraft(
       },
       {
         id: makeBlockId(),
-        type: 'illustration',
-        label: 'Window',
-        content:
-          'Add a brief, grounded story or everyday image that illuminates the truth without overshadowing the text.',
-        durationMinutes: 4,
-      },
-      {
-        id: makeBlockId(),
         type: 'point',
+        section: 'main_body',
         label: 'Point 2',
         content:
           'Trace how this passage points toward God’s faithfulness and invites a concrete response of trust.',
@@ -94,7 +90,17 @@ export function buildBlankSermonDraft(
       },
       {
         id: makeBlockId(),
+        type: 'illustration',
+        section: 'illustrations',
+        label: 'Window',
+        content:
+          'Add a brief, grounded story or everyday image that illuminates the truth without overshadowing the text.',
+        durationMinutes: 4,
+      },
+      {
+        id: makeBlockId(),
         type: 'application',
+        section: 'conclusion',
         label: 'This Week',
         content:
           'Leave the congregation with one clear, gracious step to carry into Monday morning, followed by a brief closing prayer.',
@@ -125,6 +131,7 @@ export function buildTypedSermonDraft(
     {
       id: makeBlockId(),
       type: 'heading',
+      section: 'introduction',
       label: `${guide.name.replace(' Sermon', '')} Opening`,
       content: guide.structureSteps[0]?.step ?? 'Opening & Context',
       durationMinutes: 4,
@@ -132,6 +139,7 @@ export function buildTypedSermonDraft(
     {
       id: makeBlockId(),
       type: 'scripture',
+      section: 'introduction',
       label: 'Primary Text',
       verseRef: guide.exampleRef,
       durationMinutes: 3,
@@ -140,13 +148,23 @@ export function buildTypedSermonDraft(
     ...guide.exampleSketch.map((line, idx): SermonBlock => ({
       id: makeBlockId(),
       type: 'point',
+      section: 'main_body',
       label: `Movement ${idx + 1}`,
       content: `${line}\n\n${guide.structureSteps[Math.min(idx + 1, guide.structureSteps.length - 1)]?.detail ?? ''}`,
       durationMinutes: 6,
     })),
     {
       id: makeBlockId(),
+      type: 'illustration',
+      section: 'illustrations',
+      label: 'Grounded Illustration',
+      content: 'Add a brief everyday image or story that brings this sermon movement to life.',
+      durationMinutes: 4,
+    },
+    {
+      id: makeBlockId(),
       type: 'note',
+      section: 'conclusion',
       label: 'Homiletical Guardrail',
       content: `Keep in mind: ${guide.watchOuts[0]}`,
       durationMinutes: 1,
@@ -155,6 +173,7 @@ export function buildTypedSermonDraft(
     {
       id: makeBlockId(),
       type: 'application',
+      section: 'conclusion',
       label: typeId === 'hortatory' ? 'Earnest Call to Action' : 'Application',
       content:
         guide.structureSteps[guide.structureSteps.length - 1]?.detail ??

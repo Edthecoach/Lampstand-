@@ -292,9 +292,12 @@ export interface StudyOutline {
 
 export type PulpitHighlightColor = 'amber' | 'sage' | 'rose';
 
+export type SermonSectionZone = 'introduction' | 'main_body' | 'illustrations' | 'conclusion';
+
 export interface SermonBlock {
   id: string;
   type: 'heading' | 'point' | 'scripture' | 'illustration' | 'application' | 'note';
+  section?: SermonSectionZone;
   label?: string;
   content?: string;
   verseRef?: VerseRef;

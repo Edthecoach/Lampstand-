@@ -454,4 +454,160 @@ export const START_HERE_LESSONS: StartHereLesson[] = [
       target: 'groups',
     },
   },
+  {
+    id: 'why-do-i-need-to-be-saved',
+    number: '07',
+    title: 'Why do I need to be saved?',
+    subtitle: 'Understanding what the Bible means by sin, rescue, and receiving new life by grace.',
+    estimatedMinutes: 5,
+    explanation: [
+      'The phrase “being saved” can sound puzzling if you are new to Christianity—saved from what, and why would a generally kind person need rescuing? In the Bible, the answer begins with dignity, not shame: God created every human being in His image to know Him, reflect His love, and flourish in His presence.',
+      'Yet Scripture is also deeply honest about what went wrong. Sin is not only breaking a list of religious rules; at its root, sin is turning away from God to be our own king. Every one of us—whether our failures look dramatic or quiet—falls short of God’s goodness, and that rift brings real guilt, brokenness, and spiritual separation from the Source of life.',
+      'We cannot climb back across that gap through good deeds or religious effort alone—just as someone stranded in deep water needs a rescuer, not swimming advice. That is why Jesus came: He lived the faithful life we could not live, took the weight of our sin on the cross, and rose alive so that anyone who trusts Him receives forgiveness and eternal life as a free gift of grace.',
+    ],
+    structuredPoints: {
+      title: 'What being saved means in plain terms',
+      items: [
+        {
+          heading: '1. Rescued from guilt (Forgiveness)',
+          detail: 'Through Jesus’ cross, our record is wiped clean—God does not hold our past over our heads.',
+        },
+        {
+          heading: '2. Restored to relationship (Reconciliation)',
+          detail: 'Salvation brings us home from spiritual distance into secure belonging as God’s beloved children.',
+        },
+        {
+          heading: '3. Made new from within (New Life)',
+          detail: 'Being saved is not only about heaven someday; God gives His Spirit and new purpose starting today.',
+        },
+      ],
+    },
+    keyTakeaway:
+      'We need to be saved because sin separates us from God in a way we cannot fix on our own—and in Jesus, God freely rescues us by grace through faith.',
+    keyVerses: [
+      {
+        ref: { bookId: 'ROM', chapter: 3, verseStart: 23, verseEnd: 24 },
+        whyItMatters:
+          'Paul holds two honest truths side by side: every person falls short of God’s glory, and God freely justifies us as a gift through Jesus.',
+      },
+      {
+        ref: { bookId: 'ROM', chapter: 6, verseStart: 23, verseEnd: 23 },
+        whyItMatters:
+          'Contrasts what sin earns (spiritual death) with what God gives freely in Christ (eternal life).',
+      },
+      {
+        ref: { bookId: 'EPH', chapter: 2, verseStart: 8, verseEnd: 9 },
+        whyItMatters:
+          'Makes clear that salvation is God’s gift received through faith—never something we brag about earning.',
+      },
+    ],
+    reflectionQuestion:
+      'Have you ever felt pressure to “be good enough” for God on your own? What changes when you read Ephesians 2:8–9 and hear that rescue is a gift?',
+    checkIn: {
+      prompt: 'Quick check-in: According to the Bible, how is a person saved?',
+      options: [
+        {
+          id: 'saved-grace-faith',
+          label: 'By God’s grace through trusting Jesus, not by earning it through good works',
+          response:
+            'Exactly right. Ephesians 2:8–9 anchors our peace in God’s gift—our good works are the grateful fruit of being saved, never the price tag to earn it.',
+          isCoreTakeaway: true,
+        },
+        {
+          id: 'saved-good-deeds',
+          label: 'By making sure our good deeds outweigh our mistakes over a lifetime',
+          response:
+            'Almost everyone wonders this at first! Yet Scripture teaches that none of us can erase the rift of sin on our own—which is why Jesus’ rescue is such genuinely good news.',
+        },
+        {
+          id: 'saved-pray',
+          label: 'I’d like to talk honestly with God about trusting Jesus today',
+          response:
+            'There is no special script required—simply tell God honestly that you need His mercy and want to trust Jesus. You can write that prayer privately in Lampstand’s Prayer journal anytime.',
+        },
+      ],
+    },
+    relatedAction: {
+      label: 'Open your private Prayer journal',
+      target: 'prayer',
+    },
+  },
+  {
+    id: 'what-does-sanctification-mean',
+    number: '08',
+    title: 'What does sanctification mean?',
+    subtitle: 'How God patiently sets us apart and grows the character of Jesus in us over a lifetime.',
+    estimatedMinutes: 5,
+    explanation: [
+      '“Sanctification” is one of those big church words that sounds complicated until you translate it into everyday language. It comes from the word for “holy” and simply means being set apart for God and gradually shaped to look more like Jesus in how you love, think, speak, and live.',
+      'One of the most freeing things a new believer can learn is the difference between being saved (justification) and growing in faith (sanctification). The moment you trust Jesus, you are completely forgiven and welcomed into God’s family—that standing does not rise and fall on your good or bad days. Sanctification is the lifelong journey that follows, as the Holy Spirit patiently heals old habits and grows fresh spiritual fruit inside you.',
+      'Because sanctification is a process, stumbling along the way does not mean God has given up on you. Just as a garden grows season by season through sunlight and water, God shapes us steadily through Scripture, honest prayer, forgiving community, and trusting Him in everyday choices—promising to carry His good work in us all the way to completion.',
+    ],
+    structuredPoints: {
+      title: 'Three truths that keep spiritual growth healthy',
+      items: [
+        {
+          heading: '1. You grow from God’s love, not for it',
+          detail: 'In Christ you are already set apart and beloved; growth is how you live out who you already are.',
+        },
+        {
+          heading: '2. Growth is real, yet gradual',
+          detail: 'Expect steady, honest progress over seasons—not overnight perfection—and return to grace whenever you stumble.',
+        },
+        {
+          heading: '3. God works in you as you walk with Him',
+          detail: 'The Holy Spirit produces lasting change (love, joy, peace, patience) as we stay connected to Him in daily life.',
+        },
+      ],
+    },
+    keyTakeaway:
+      'Sanctification is God’s patient, lifelong work of setting you apart and shaping your heart to reflect Jesus—powered by His Spirit, never anxious perfectionism.',
+    keyVerses: [
+      {
+        ref: { bookId: 'PHP', chapter: 1, verseStart: 6, verseEnd: 6 },
+        whyItMatters:
+          'Paul gives weary believers deep reassurance: God Himself finishes the transforming work He begins in us.',
+      },
+      {
+        ref: { bookId: 'GAL', chapter: 5, verseStart: 22, verseEnd: 23 },
+        whyItMatters:
+          'Shows what sanctification actually looks like in everyday life: the quiet, unmistakable fruit of the Spirit.',
+      },
+      {
+        ref: { bookId: '2CO', chapter: 3, verseStart: 18, verseEnd: 18 },
+        whyItMatters:
+          'Pictures growth as a gradual transformation “from one degree of glory to another” as we keep our eyes on the Lord.',
+      },
+    ],
+    reflectionQuestion:
+      'Looking at the fruit of the Spirit in Galatians 5:22–23 (love, joy, peace, patience, kindness, goodness, faithfulness, gentleness, self-control), which one do you most want God to grow in you right now?',
+    checkIn: {
+      prompt: 'Quick check-in: Which statement best describes sanctification?',
+      options: [
+        {
+          id: 'sanct-gradual-spirit',
+          label: 'The lifelong process where God’s Spirit gradually shapes us to reflect Jesus',
+          response:
+            'Spot on. Sanctification begins the day you belong to Jesus and unfolds across a lifetime with the Spirit’s patient help.',
+          isCoreTakeaway: true,
+        },
+        {
+          id: 'sanct-instant-perfect',
+          label: 'Becoming instantly sinless the moment you decide to follow Jesus',
+          response:
+            'Many new Christians get discouraged thinking that! Scripture is wonderfully realistic: we are fully forgiven right away, yet growing into maturity is a lifelong walk of grace.',
+        },
+        {
+          id: 'sanct-habits',
+          label: 'I want a gentle reading rhythm to help me keep growing week by week',
+          response:
+            'A steady, unhurried Scripture rhythm is one of the best ways to stay rooted—try starting a guided reading plan or the 52-Week Bible Study.',
+        },
+      ],
+    },
+    relatedAction: {
+      label: 'Browse gentle reading plans',
+      target: 'plans',
+    },
+  },
 ];

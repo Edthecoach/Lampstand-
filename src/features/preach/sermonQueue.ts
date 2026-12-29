@@ -2,6 +2,7 @@ import type {
   PulpitHighlightColor,
   Sermon,
   SermonBlock,
+  SermonSectionZone,
   VerseRef,
 } from '../../core/types/models';
 
@@ -12,6 +13,13 @@ const VALID_BLOCK_TYPES = new Set<SermonBlock['type']>([
   'illustration',
   'application',
   'note',
+]);
+
+const VALID_SECTIONS = new Set<SermonSectionZone>([
+  'introduction',
+  'main_body',
+  'illustrations',
+  'conclusion',
 ]);
 
 const VALID_EMPHASIS = new Set<PulpitHighlightColor>(['amber', 'sage', 'rose']);
@@ -111,6 +119,9 @@ export function sanitizeBlocks(blocks: SermonBlock[]): SermonBlock[] {
       id: cleanId,
       type: VALID_BLOCK_TYPES.has(b.type) ? b.type : 'point',
     };
+    if (b.section && VALID_SECTIONS.has(b.section)) {
+      out.section = b.section;
+    }
     if (b.label?.trim()) out.label = b.label.trim().slice(0, 100);
     if (b.content !== undefined) out.content = b.content.slice(0, 6000);
     if (b.verseRef) out.verseRef = cleanVerseRef(b.verseRef);

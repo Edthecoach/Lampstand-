@@ -97,10 +97,10 @@ export function StartHereView({
             className="min-h-[40px] px-3 py-2 -ml-3 rounded-xl text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-2 transition-colors whitespace-nowrap"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>All 6 lessons</span>
+            <span>All {START_HERE_LESSONS.length} lessons</span>
           </button>
           <span className="text-xs text-[var(--text-muted)] tabular-nums">
-            Lesson {activeLesson.number} of 0{START_HERE_LESSONS.length} · ~{activeLesson.estimatedMinutes} min
+            Lesson {activeLesson.number} of {String(START_HERE_LESSONS.length).padStart(2, '0')} · ~{activeLesson.estimatedMinutes} min
           </span>
         </div>
 
@@ -338,14 +338,15 @@ export function StartHereView({
       <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
         <div className="space-y-2.5 max-w-2xl">
           <p className="text-xs text-[var(--text-muted)]">
-            Foundations · 6 short lessons · No prior Bible knowledge needed
+            Foundations · {START_HERE_LESSONS.length} short lessons · No prior Bible knowledge needed
           </p>
           <h1 className="scripture-prose text-3xl sm:text-4xl font-medium tracking-tight text-[var(--text-primary)] [text-wrap:balance]">
             Start here
           </h1>
           <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
-            Six calm, plain-language guides to the heart of Christian faith and how to open the
-            Bible with confidence. Read in order or jump straight to the question on your mind.
+            Calm, plain-language guides to the heart of Christian faith, salvation, spiritual
+            growth, and how to open the Bible with confidence. Read in order or jump straight to
+            the question on your mind.
           </p>
         </div>
 
