@@ -15,7 +15,7 @@ interface ScriptureSearchSheetProps {
   onJumpToRef: (ref: VerseRef) => void;
 }
 
-const EXAMPLE_QUERIES = ['John 3:16-18', 'Psalm 23:1-4', 'lamp', 'peace'];
+const EXAMPLE_QUERIES = ['Isaiah 53:5', 'John 3:16-18', 'Revelation 21:4', 'shepherd'];
 
 function highlightMatch(text: string, query: string): React.ReactNode {
   const q = query.trim();
@@ -113,7 +113,7 @@ export function ScriptureSearchSheet({
       open={open}
       onClose={onClose}
       title="Search Scripture"
-      subtitle={`Searching ${translationId} by word, phrase, or reference`}
+      subtitle={`Jump to any of 66 books in ${translationId} or search saved & starter chapters`}
     >
       <div className="space-y-5">
         {/* Search Input */}
@@ -124,7 +124,7 @@ export function ScriptureSearchSheet({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder='Try "John 3:16-18", "still waters", or "love"'
+            placeholder='Try "Exodus 14:14", "Isaiah 53:5", "Rev 21:4", or "peace"'
             className="w-full min-h-[46px] pl-10 pr-10 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
           />
           {query && (
@@ -209,7 +209,7 @@ export function ScriptureSearchSheet({
               {searching
                 ? 'Searching...'
                 : hits.length === 0
-                  ? `No verses found for “${query.trim()}” in the starter library.`
+                  ? `No verses found for “${query.trim()}” in offline & recently opened chapters. Try a direct reference like “Psalm 91:1” or “Romans 12:1-2”.`
                   : `${hits.length} ${hits.length === 1 ? 'verse' : 'verses'} found in ${translationId}`}
             </p>
 

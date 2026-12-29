@@ -416,11 +416,16 @@ export function BibleOverviewView({
                 </button>
               </div>
             ) : (
-              <p className="text-xs text-[var(--text-muted)] leading-relaxed rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-3.5">
-                {selectedBook.name} is indexed in the overview guide. Starter passages are bundled
-                for Genesis, Psalms, Matthew, John, Romans, 1 Corinthians, and Philippians; plugging
-                a full public-domain Bible adapter into Lampstand unlocks every chapter seamlessly.
-              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenPassage({ bookId: selectedBook.id, chapter: 1, verseStart: 1 })
+                }
+                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-foreground)] text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>Read {selectedBook.name} 1 in Lampstand</span>
+              </button>
             )}
 
             {/* Linked Map Places */}

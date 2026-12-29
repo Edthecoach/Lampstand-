@@ -197,6 +197,7 @@ export function ReaderView({
     Partial<Record<TranslationId, ChapterData>>
   >({});
   const [loading, setLoading] = useState(true);
+  const [reloadTick, setReloadTick] = useState(0);
   const [selectedVerse, setSelectedVerse] = useState<Verse | null>(null);
   const [mobileSwipeIdx, setMobileSwipeIdx] = useState(0);
 
@@ -252,7 +253,7 @@ export function ReaderView({
     return () => {
       active = false;
     };
-  }, [repo, translationsToLoad, bookId, chapter]);
+  }, [repo, translationsToLoad, bookId, chapter, reloadTick]);
 
   // Scroll smoothly to focused verse range (or top of chapter on chapter change)
   useEffect(() => {
@@ -1134,14 +1135,39 @@ export function ReaderView({
       </div>
 
       {/* Chapter Content */}
-      {loading || !primaryChapterData ? (
-        <div className="max-w-[66ch] mx-auto space-y-4 py-12">
+      {loading ? (
+        <div className="max-w-[66ch] mx-auto space-y-4 py-12 animate-pulse" aria-busy="true">
           <div className="h-4 w-36 rounded bg-[var(--bg-elevated)]" />
           <div className="h-9 w-64 rounded bg-[var(--bg-elevated)]" />
           <div className="space-y-3 pt-4">
             <div className="h-5 w-full rounded bg-[var(--bg-elevated)]" />
             <div className="h-5 w-11/12 rounded bg-[var(--bg-elevated)]" />
             <div className="h-5 w-5/6 rounded bg-[var(--bg-elevated)]" />
+          </div>
+        </div>
+      ) : !primaryChapterData ? (
+        <div className="max-w-lg mx-auto my-12 p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center space-y-3">
+          <h2 className="scripture-prose text-xl font-medium text-[var(--text-primary)]">
+            Could not load {repo.getBook(bookId)?.name ?? bookId} {chapter}
+          </h2>
+          <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+            This chapter hasn’t been cached offline on this device yet, or the Bible library is temporarily unreachable. Once opened online, chapters are saved locally for offline reading.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setReloadTick((n) => n + 1)}
+              className="min-h-[42px] px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-foreground)] text-sm font-medium transition-colors"
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              className="min-h-[42px] px-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-sm font-medium text-[var(--text-primary)] transition-colors"
+            >
+              Choose another chapter
+            </button>
           </div>
         </div>
       ) : parallelEnabled ? (

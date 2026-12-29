@@ -672,7 +672,6 @@ export function ReadingPlansView({
             {visibleDays.map((day) => {
               const done = completedSet.has(day.dayNumber);
               const skipped = skippedSet.has(day.dayNumber) && !done;
-              const hasAnyStarterPassage = day.passages.some(isPassageInStarterRepo);
               const firstStarter = day.passages.find(isPassageInStarterRepo);
               const hasStudyGuide = Boolean(
                 day.bigIdea || day.studyNotes || (day.discussionQuestions && day.discussionQuestions.length > 0)
@@ -873,11 +872,6 @@ export function ReadingPlansView({
                       </div>
                     )}
 
-                    {!hasAnyStarterPassage && (
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        Full chapter text arrives when connected to a complete Bible API adapter; check off {units.unitLabel} {day.dayNumber} as you read in print or another Bible.
-                      </p>
-                    )}
                   </div>
                 </li>
               );

@@ -1,33 +1,5 @@
 import type { BibleBook, TranslationId, VerseRef } from '../types/models';
-
-const BOOK_ALIASES: Record<string, string> = {
-  gen: 'GEN',
-  ge: 'GEN',
-  genesis: 'GEN',
-  ps: 'PSA',
-  psa: 'PSA',
-  psalm: 'PSA',
-  psalms: 'PSA',
-  mat: 'MAT',
-  matt: 'MAT',
-  mt: 'MAT',
-  matthew: 'MAT',
-  jn: 'JHN',
-  jhn: 'JHN',
-  joh: 'JHN',
-  john: 'JHN',
-  rom: 'ROM',
-  ro: 'ROM',
-  romans: 'ROM',
-  '1co': '1CO',
-  '1cor': '1CO',
-  '1 cor': '1CO',
-  '1 corinthians': '1CO',
-  'first corinthians': '1CO',
-  php: 'PHP',
-  phil: 'PHP',
-  philippians: 'PHP',
-};
+import { CANON_BOOK_ALIASES } from './data/bibleCanon';
 
 export interface ParsedScriptureRef {
   book: BibleBook;
@@ -39,12 +11,12 @@ export interface ParsedScriptureRef {
 }
 
 /**
- * Parses human Scripture references like:
+ * Parses human Scripture references across all 66 canonical books:
  * - "John 3:16-18"
  * - "Jn 3:16"
  * - "Psalm 23"
  * - "1 Cor 13:4-7"
- * - "Matt 5:15"
+ * - "Song of Solomon 2:1"
  */
 export function parseScriptureReference(
   rawQuery: string,
@@ -54,8 +26,10 @@ export function parseScriptureReference(
   const cleaned = rawQuery.trim().replace(/\s+/g, ' ');
   if (!cleaned) return null;
 
-  // Match: <book name (optional leading 1/2/3)> <chapter>[:<verseStart>[-<verseEnd>]]
-  const match = cleaned.match(/^((?:[1-3]\s*)?[a-zA-Z]+(?:\s+[a-zA-Z]+)?)\s+(\d+)(?::(\d+)(?:\s*[-–—]\s*(\d+))?)?$/);
+  // Match: <book name (optional leading 1/2/3, up to 3 words)> <chapter>[:<verseStart>[-<verseEnd>]]
+  const match = cleaned.match(
+    /^((?:[1-3]\s*)?[a-zA-Z]+(?:\s+[a-zA-Z]+){0,2})\s+(\d+)(?::(\d+)(?:\s*[-–—]\s*(\d+))?)?$/
+  );
   if (!match) return null;
 
   const rawBook = match[1].toLowerCase().replace(/\./g, '').trim();
@@ -65,7 +39,7 @@ export function parseScriptureReference(
 
   if (!Number.isInteger(chapter) || chapter < 1) return null;
 
-  let resolvedBookId = BOOK_ALIASES[rawBook];
+  let resolvedBookId = CANON_BOOK_ALIASES[rawBook];
   if (!resolvedBookId) {
     // Fallback prefix match against loaded books from ScriptureRepository
     const found = books.find(

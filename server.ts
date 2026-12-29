@@ -12,6 +12,16 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+// Shared Gemini client for Ask study assistant
+const geminiAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
 // Audio TTS requires v1beta on @google/genai
 const audioAi = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -52,16 +62,113 @@ function checkTtsRateLimit(ip: string): boolean {
   return true;
 }
 
-// Valid canonical 66-book USFM IDs used throughout Lampstand
-const VALID_BOOK_IDS = new Set([
-  'GEN', 'EXO', 'LEV', 'NUM', 'DEU', 'JOS', 'JDG', 'RUT', '1SA', '2SA',
-  '1KI', '2KI', '1CH', '2CH', 'EZR', 'NEH', 'EST', 'JOB', 'PSA', 'PRO',
-  'ECC', 'SNG', 'ISA', 'JER', 'LAM', 'EZK', 'DAN', 'HOS', 'JOL', 'AMO',
-  'OBA', 'JON', 'MIC', 'NAM', 'HAB', 'ZEP', 'HAG', 'ZEC', 'MAL', 'MAT',
-  'MRK', 'LUK', 'JHN', 'ACT', 'ROM', '1CO', '2CO', 'GAL', 'EPH', 'PHP',
-  'COL', '1TH', '2TH', '1TI', '2TI', 'TIT', 'PHM', 'HEB', 'JAS', '1PE',
-  '2PE', '1JN', '2JN', '3JN', 'JUD', 'REV',
-]);
+// Canonical 66-book USFM IDs and exact chapter counts (1,189 total chapters)
+const CANON_CHAPTER_COUNTS: Record<string, number> = {
+  GEN: 50, EXO: 40, LEV: 27, NUM: 36, DEU: 34, JOS: 24, JDG: 21, RUT: 4,
+  '1SA': 31, '2SA': 24, '1KI': 22, '2KI': 25, '1CH': 29, '2CH': 36, EZR: 10, NEH: 13,
+  EST: 10, JOB: 42, PSA: 150, PRO: 31, ECC: 12, SNG: 8, ISA: 66, JER: 52,
+  LAM: 5, EZK: 48, DAN: 12, HOS: 14, JOL: 3, AMO: 9, OBA: 1, JON: 4,
+  MIC: 7, NAM: 3, HAB: 3, ZEP: 3, HAG: 2, ZEC: 14, MAL: 4,
+  MAT: 28, MRK: 16, LUK: 24, JHN: 21, ACT: 28, ROM: 16, '1CO': 16, '2CO': 13,
+  GAL: 6, EPH: 6, PHP: 4, COL: 4, '1TH': 5, '2TH': 3, '1TI': 6, '2TI': 4,
+  TIT: 3, PHM: 1, HEB: 13, JAS: 5, '1PE': 5, '2PE': 3, '1JN': 5, '2JN': 1,
+  '3JN': 1, JUD: 1, REV: 22,
+};
+
+const VALID_BOOK_IDS = new Set(Object.keys(CANON_CHAPTER_COUNTS));
+
+// Closed allowlist mapping Lampstand public-domain translations to HelloAO Free Use Bible API IDs
+const SCRIPTURE_TRANSLATION_MAP: Record<string, string> = {
+  WEB: 'eng_web',
+  KJV: 'eng_kjv',
+  BSB: 'BSB',
+};
+
+interface ParsedScriptureVerse {
+  verse: number;
+  text: string;
+  heading?: string;
+}
+
+const scriptureCache = new Map<string, ParsedScriptureVerse[]>();
+const SCRIPTURE_CACHE_MAX_ITEMS = 500;
+const scriptureRateMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkScriptureRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = scriptureRateMap.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    if (scriptureRateMap.size > 500) {
+      for (const [k, v] of scriptureRateMap.entries()) {
+        if (now >= v.resetAt) scriptureRateMap.delete(k);
+      }
+    }
+    scriptureRateMap.set(ip, { count: 1, resetAt: now + 10 * 60_000 });
+    return true;
+  }
+  if (entry.count >= 400) return false;
+  entry.count += 1;
+  return true;
+}
+
+function flattenHelloAoContent(items: unknown): string {
+  if (!Array.isArray(items)) return '';
+  const parts: string[] = [];
+  for (const part of items) {
+    if (typeof part === 'string') {
+      parts.push(part);
+    } else if (part && typeof part === 'object') {
+      const rec = part as Record<string, unknown>;
+      if (typeof rec.text === 'string') {
+        parts.push(rec.text);
+      } else if (rec.lineBreak === true) {
+        parts.push(' ');
+      }
+    }
+  }
+  return parts
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([,.;:!?’”)\]])/g, '$1')
+    .replace(/([‘“(])\s+/g, '$1')
+    .trim();
+}
+
+function parseHelloAoChapter(rawData: unknown): ParsedScriptureVerse[] {
+  if (!rawData || typeof rawData !== 'object') return [];
+  const chapterObj = (rawData as { chapter?: { content?: unknown } }).chapter;
+  if (!chapterObj || !Array.isArray(chapterObj.content)) return [];
+
+  const verses: ParsedScriptureVerse[] = [];
+  let pendingHeading: string | undefined;
+
+  for (const block of chapterObj.content) {
+    if (!block || typeof block !== 'object') continue;
+    const item = block as Record<string, unknown>;
+    if (item.type === 'heading' || item.type === 'hebrew_subtitle') {
+      const headingText = flattenHelloAoContent(item.content);
+      if (headingText) {
+        pendingHeading = pendingHeading ? `${pendingHeading} — ${headingText}` : headingText;
+      }
+      continue;
+    }
+
+    if (item.type === 'verse') {
+      const verseNum = Number(item.number);
+      if (!Number.isInteger(verseNum) || verseNum < 1) continue;
+      const text = flattenHelloAoContent(item.content);
+      if (!text) continue;
+      verses.push({
+        verse: verseNum,
+        text,
+        ...(pendingHeading ? { heading: pendingHeading } : {}),
+      });
+      pendingHeading = undefined;
+    }
+  }
+
+  return verses;
+}
 
 const VALID_MODES = new Set(['explore', 'study', 'preach']);
 const VALID_TRADITIONS = new Set([
@@ -174,7 +281,7 @@ function buildSystemInstruction(mode: string, tradition: string): string {
     'NON-NEGOTIABLE RULES:',
     '1. NEVER quote, transcribe, or fabricate verbatim Bible verse text inside answerParagraphs, keyTakeaways, viewpoints, or discussionQuestions. Lampstand ALWAYS renders verbatim Scripture directly from its public-domain data layer using your structured citations array. Refer to passages by book/chapter/verse and summarize in plain language.',
     '2. ALWAYS include at least 1–4 specific, accurate Scripture citations in the `citations` array using canonical 3-character USFM bookIds (e.g. GEN, EXO, PSA, PRO, ISA, MAT, MRK, LUK, JHN, ACT, ROM, 1CO, 2CO, GAL, EPH, PHP, COL, HEB, JAS, 1PE, 1JN, REV).',
-    '3. Whenever relevant to the user’s question, prioritize citing exact verses from Lampstand’s currently loaded starter chapters so the reader can see verbatim verse cards immediately: GEN 1:1-10, PSA 1:1-6, PSA 23:1-6, PSA 46:1-11, PSA 100:1-5, PSA 121:1-8, MAT 5:1-16, JHN 1:1-14, JHN 3:1-21, ROM 8:1-17, 1CO 13:1-13, PHP 4:1-13. You may also cite any other canonical chapter/verse accurately when needed.',
+    '3. Lampstand includes the full 66-book, 1,189-chapter Protestant Bible (WEB, KJV, and BSB) with live verbatim verse lookup. Cite the most directly relevant canonical chapters and verses anywhere across Old and New Testaments so Lampstand can render them verbatim as interactive verse cards.',
     '4. DISPUTED DOCTRINAL TOPICS: If the question touches a topic where faithful Christians genuinely disagree (e.g., baptism, communion/Eucharist, predestination & free will, spiritual gifts, end times/eschatology, creation timeline, church governance, women in ministry, eternal security, Sabbath), set `isDisputedTopic: true`, name the topic in `disputedTopicLabel`, state what Christians hold in common in `sharedGround`, and present 2–4 major viewpoints fairly in `viewpoints` with explicit tradition labels (e.g., Reformed, Wesleyan/Arminian, Catholic, Eastern Orthodox, Baptist, Anglican, Pentecostal/Charismatic, Anabaptist). Never push or endorse one viewpoint.',
     '5. PASTORAL CARE & CRISIS SAFETY: If the user shares deep grief, emotional distress, marital crisis, addiction, abuse, spiritual trauma, or suicidal thoughts, set `safetyCategory` to "crisis" (for self-harm/suicide/abuse/imminent danger) or "pastoral_care" (for heavy personal pain/counseling needs), and write a warm, humble `pastoralEncouragement` inviting them to speak with a local pastor, trusted friend, or licensed counselor.',
     '6. Keep tone calm, respectful, clear, and concise (typically 2–4 well-crafted paragraphs). Return strictly valid JSON matching the requested schema.',
@@ -299,6 +406,9 @@ async function callGeminiWithRetry(
         model: 'gemini-helium',
         input,
         system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'low',
+        },
         store: false,
         response_format: {
           type: 'text',
@@ -901,19 +1011,14 @@ async function startServer() {
       return;
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       res.status(503).json({
         error:
           'Gemini API key is not configured on the server yet. Please check your key in Settings > Secrets.',
       });
       return;
     }
-
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
 
     const userInputParts = [
       passageBlock,
@@ -923,7 +1028,7 @@ async function startServer() {
 
     try {
       const rawJson = await callGeminiWithRetry(
-        ai,
+        geminiAi,
         userInputParts.join('\n\n'),
         buildSystemInstruction(mode, tradition)
       );
@@ -1064,7 +1169,12 @@ async function startServer() {
         });
         return;
       }
-      if (status === 429 || errMsg.includes('RESOURCE_EXHAUSTED')) {
+      if (
+        status === 429 ||
+        errMsg.includes('RESOURCE_EXHAUSTED') ||
+        errMsg.includes('429') ||
+        errMsg.toLowerCase().includes('rate limit')
+      ) {
         res.status(429).json({
           error:
             'Gemini API rate or quota limit reached right now. Please wait a moment and try again, or check your key in Settings > Secrets.',
@@ -1074,6 +1184,94 @@ async function startServer() {
       res.status(502).json({
         error: 'Unable to reach the Gemini study assistant right now. Please try again shortly.',
       });
+    }
+  });
+
+  // Public-domain Full Bible Scripture proxy (all 66 books, 1,189 chapters across WEB, KJV, BSB)
+  app.get('/api/scripture/:translation/:bookId/:chapter', async (req: Request, res: Response) => {
+    const clientIp =
+      (typeof req.headers['x-forwarded-for'] === 'string'
+        ? req.headers['x-forwarded-for'].split(',')[0].trim()
+        : req.ip) || 'unknown';
+
+    if (!checkScriptureRateLimit(clientIp)) {
+      res.status(429).json({ error: 'Too many Scripture requests. Please pause briefly and try again.' });
+      return;
+    }
+
+    const rawTranslation = String(req.params.translation || '').toUpperCase();
+    const upstreamTranslation = SCRIPTURE_TRANSLATION_MAP[rawTranslation];
+    if (!upstreamTranslation) {
+      res.status(400).json({ error: 'Unsupported translation. Use WEB, KJV, or BSB.' });
+      return;
+    }
+
+    const rawBookId = String(req.params.bookId || '').toUpperCase();
+    const maxChapters = CANON_CHAPTER_COUNTS[rawBookId];
+    if (!maxChapters) {
+      res.status(400).json({ error: 'Invalid canonical book ID.' });
+      return;
+    }
+
+    const chapterNum = Number(req.params.chapter);
+    if (!Number.isInteger(chapterNum) || chapterNum < 1 || chapterNum > maxChapters) {
+      res.status(400).json({ error: `Chapter must be between 1 and ${maxChapters} for ${rawBookId}.` });
+      return;
+    }
+
+    const cacheKey = `${rawTranslation}:${rawBookId}.${chapterNum}`;
+    const cached = scriptureCache.get(cacheKey);
+    if (cached) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.json({
+        translationId: rawTranslation,
+        bookId: rawBookId,
+        chapter: chapterNum,
+        verses: cached,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      // Strictly constructed URL using only allowlisted canonical identifiers
+      const upstreamUrl = `https://bible.helloao.org/api/${upstreamTranslation}/${rawBookId}/${chapterNum}.json`;
+      const upstreamRes = await fetch(upstreamUrl, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'Lampstand-Bible-Reader/1.0',
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (!upstreamRes.ok) {
+        res.status(502).json({ error: 'Unable to load this chapter from the public-domain Bible library right now.' });
+        return;
+      }
+
+      const rawJson = (await upstreamRes.json()) as unknown;
+      const verses = parseHelloAoChapter(rawJson);
+      if (verses.length === 0) {
+        res.status(404).json({ error: 'Chapter text was not found in the public-domain source.' });
+        return;
+      }
+
+      if (scriptureCache.size >= SCRIPTURE_CACHE_MAX_ITEMS) {
+        const oldestKey = scriptureCache.keys().next().value;
+        if (oldestKey) scriptureCache.delete(oldestKey);
+      }
+      scriptureCache.set(cacheKey, verses);
+
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.json({
+        translationId: rawTranslation,
+        bookId: rawBookId,
+        chapter: chapterNum,
+        verses,
+        cached: false,
+      });
+    } catch {
+      res.status(502).json({ error: 'Unable to reach the public-domain Bible library right now. Please try again.' });
     }
   });
 

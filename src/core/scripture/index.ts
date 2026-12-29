@@ -1,14 +1,14 @@
-import { LocalPublicDomainAdapter } from './adapters/localPublicDomainAdapter';
+import { FullBibleAdapter } from './adapters/fullBibleAdapter';
 import type { ScriptureRepository } from './repository';
 
-let activeRepository: ScriptureRepository = new LocalPublicDomainAdapter();
+let activeRepository: ScriptureRepository = new FullBibleAdapter();
 
 export function getScriptureRepository(): ScriptureRepository {
   return activeRepository;
 }
 
 /**
- * Swap the active Scripture data source (e.g., full 66-book IndexedDB or open API adapter)
+ * Swap the active Scripture data source (e.g., offline-only or custom Bible API adapter)
  * without modifying any UI component.
  */
 export function setScriptureRepository(repo: ScriptureRepository): void {
