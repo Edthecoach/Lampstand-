@@ -1,4 +1,5 @@
 import type { Sermon, SermonBlock, StudyOutline, VerseRef } from '../../core/types/models';
+import { getSermonTypeById, type SermonTypeId } from './sermonTypesData';
 
 export type SermonDraftInput = Omit<Sermon, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>;
 
@@ -100,6 +101,84 @@ export function buildBlankSermonDraft(
         durationMinutes: 4,
       },
     ],
+  };
+}
+
+export function buildTypedSermonDraft(
+  typeId: SermonTypeId,
+  speakerName?: string
+): SermonDraftInput {
+  const guide = getSermonTypeById(typeId);
+  const today = new Date().toISOString().slice(0, 10);
+  const supportingByType: Record<SermonTypeId, VerseRef[]> = {
+    expository: [{ bookId: 'MRK', chapter: 10, verseStart: 42, verseEnd: 45 }],
+    topical: [
+      { bookId: 'PSA', chapter: 46, verseStart: 1, verseEnd: 3 },
+      { bookId: '1PE', chapter: 5, verseStart: 6, verseEnd: 7 },
+    ],
+    textual: [{ bookId: 'MAT', chapter: 23, verseStart: 23, verseEnd: 23 }],
+    narrative: [{ bookId: 'PSA', chapter: 103, verseStart: 8, verseEnd: 13 }],
+    hortatory: [{ bookId: 'ROM', chapter: 12, verseStart: 1, verseEnd: 2 }],
+  };
+
+  const blocks: SermonBlock[] = [
+    {
+      id: makeBlockId(),
+      type: 'heading',
+      label: `${guide.name.replace(' Sermon', '')} Opening`,
+      content: guide.structureSteps[0]?.step ?? 'Opening & Context',
+      durationMinutes: 4,
+    },
+    {
+      id: makeBlockId(),
+      type: 'scripture',
+      label: 'Primary Text',
+      verseRef: guide.exampleRef,
+      durationMinutes: 3,
+      emphasis: 'amber',
+    },
+    ...guide.exampleSketch.map((line, idx): SermonBlock => ({
+      id: makeBlockId(),
+      type: 'point',
+      label: `Movement ${idx + 1}`,
+      content: `${line}\n\n${guide.structureSteps[Math.min(idx + 1, guide.structureSteps.length - 1)]?.detail ?? ''}`,
+      durationMinutes: 6,
+    })),
+    {
+      id: makeBlockId(),
+      type: 'note',
+      label: 'Homiletical Guardrail',
+      content: `Keep in mind: ${guide.watchOuts[0]}`,
+      durationMinutes: 1,
+      emphasis: 'sage',
+    },
+    {
+      id: makeBlockId(),
+      type: 'application',
+      label: typeId === 'hortatory' ? 'Earnest Call to Action' : 'Application',
+      content:
+        guide.structureSteps[guide.structureSteps.length - 1]?.detail ??
+        'Invite listeners into one clear, grace-grounded step of obedience this week.',
+      durationMinutes: 5,
+      emphasis: 'rose',
+    },
+  ];
+
+  return {
+    title: guide.exampleTitle,
+    subtitle: `${guide.name} template · ${guide.exampleRefLabel}`,
+    seriesTitle: '',
+    preachDate: today,
+    location: '',
+    speakerName: speakerName?.trim() || '',
+    primaryText: guide.exampleRef,
+    supportingTexts: supportingByType[typeId],
+    bigIdea: guide.shortTagline,
+    topics: [typeId, 'sermon-template'],
+    status: 'outlining',
+    estimatedMinutes: 30,
+    visibility: 'private',
+    blocks,
   };
 }
 

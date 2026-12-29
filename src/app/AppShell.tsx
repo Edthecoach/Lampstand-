@@ -53,6 +53,8 @@ import { AskView } from '../features/ask/AskView';
 import { StudyHubView, type StudyDeepLink } from '../features/study/StudyHubView';
 import { buildStarterOutlineDraft, useStudyOutlines } from '../features/study/useStudyOutlines';
 import { PreachHubView } from '../features/preach/PreachHubView';
+import { buildTypedSermonDraft } from '../features/preach/sermonTemplates';
+import type { SermonTypeId } from '../features/preach/sermonTypesData';
 import { useSermons } from '../features/preach/useSermons';
 import { AppearanceSheet } from '../features/settings/AppearanceSheet';
 import { SettingsView } from '../features/settings/SettingsView';
@@ -160,6 +162,7 @@ function AppShellInner() {
   const [studyDeepLink, setStudyDeepLink] = useState<StudyDeepLink | null>(null);
   const [pendingGroupInviteCode, setPendingGroupInviteCode] = useState<string | null>(null);
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
+  const [pendingSermonId, setPendingSermonId] = useState<string | null>(null);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
   const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
@@ -1058,6 +1061,7 @@ function AppShellInner() {
           {activeTab === 'learn' && (
             <LearnHubView
               progressByLesson={progressByLesson}
+              translationId={preferences.defaultTranslationId}
               deepLink={learnDeepLink}
               onClearDeepLink={() => setLearnDeepLink(null)}
               onSaveReflection={saveLessonReflection}
@@ -1068,6 +1072,18 @@ function AppShellInner() {
               onOpen52WeekStudy={() => {
                 setPendingPlanId(FIFTY_TWO_WEEK_STUDY_ID);
                 selectTab('plans', '52-Week Bible Study');
+              }}
+              onStartSermonOfType={(typeId: SermonTypeId) => {
+                if (!isPro) {
+                  selectTab('sermons', 'Sermons');
+                  return;
+                }
+                const speaker = profile?.displayName || firebaseUser?.displayName || undefined;
+                void createSermon(buildTypedSermonDraft(typeId, speaker)).then((created) => {
+                  trackPrivacyEvent('sermon_saved');
+                  setPendingSermonId(created.id);
+                  selectTab('sermons', 'Sermons');
+                });
               }}
             />
           )}
@@ -1204,6 +1220,8 @@ function AppShellInner() {
                 onCacheSermonOffline={cacheSermonForOfflinePulpit}
                 onSyncNow={syncSermonsNow}
                 onOpenPassage={handleOpenPassage}
+                initialSelectedSermonId={pendingSermonId}
+                onConsumeInitialSermonId={() => setPendingSermonId(null)}
               />
             ) : (
               <ProGateCard

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Cloud,
   CloudOff,
@@ -6,6 +6,7 @@ import {
   Library,
   Plus,
   RefreshCw,
+  Scale,
 } from 'lucide-react';
 import { getScriptureRepository } from '../../core/scripture';
 import type {
@@ -19,10 +20,13 @@ import { PulpitView } from './PulpitView';
 import { SermonArchiveView } from './SermonArchiveView';
 import { SermonEditorView } from './SermonEditorView';
 import { SermonExportSheet } from './SermonExportSheet';
+import { SermonTypesGuideView } from './SermonTypesGuideView';
+import type { SermonTypeId } from './sermonTypesData';
 import {
   buildBlankSermonDraft,
   buildSampleSermonDrafts,
   buildSermonFromStudyOutline,
+  buildTypedSermonDraft,
 } from './sermonTemplates';
 import type { SermonsSyncStatus, UpdateSermonPatch } from './useSermons';
 
@@ -45,6 +49,8 @@ interface PreachHubViewProps {
   onCacheSermonOffline: (sermon: Sermon, translationId: TranslationId) => Promise<unknown>;
   onSyncNow: () => Promise<void>;
   onOpenPassage: (ref: VerseRef) => void;
+  initialSelectedSermonId?: string | null;
+  onConsumeInitialSermonId?: () => void;
 }
 
 export function PreachHubView({
@@ -66,16 +72,33 @@ export function PreachHubView({
   onCacheSermonOffline,
   onSyncNow,
   onOpenPassage,
+  initialSelectedSermonId,
+  onConsumeInitialSermonId,
 }: PreachHubViewProps) {
   const repo = getScriptureRepository();
 
-  const [tab, setTab] = useState<'archive' | 'editor'>('archive');
-  const [selectedSermonId, setSelectedSermonId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'archive' | 'editor' | 'types'>('archive');
+  const [selectedSermonId, setSelectedSermonId] = useState<string | null>(
+    initialSelectedSermonId ?? null
+  );
   const [pulpitSermon, setPulpitSermon] = useState<Sermon | null>(null);
   const [exportSermon, setExportSermon] = useState<Sermon | null>(null);
 
+  useEffect(() => {
+    if (!initialSelectedSermonId) return;
+    setSelectedSermonId(initialSelectedSermonId);
+    setTab('editor');
+    onConsumeInitialSermonId?.();
+  }, [initialSelectedSermonId, onConsumeInitialSermonId]);
+
   const selectedSermon =
     sermons.find((s) => s.id === selectedSermonId) ?? sermons[0] ?? null;
+
+  const handleStartSermonOfType = async (typeId: SermonTypeId) => {
+    const created = await onCreateSermon(buildTypedSermonDraft(typeId, speakerName));
+    setSelectedSermonId(created.id);
+    setTab('editor');
+  };
 
   const handleCreateNew = async () => {
     const book = repo.getBook(currentBookId);
@@ -240,6 +263,20 @@ export function PreachHubView({
               <FileEdit className="w-3.5 h-3.5" />
               <span>Manuscript</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'types'}
+              onClick={() => setTab('types')}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                tab === 'types'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Scale className="w-3.5 h-3.5" />
+              <span>Sermon Types</span>
+            </button>
           </div>
 
           <button
@@ -254,7 +291,13 @@ export function PreachHubView({
       </header>
 
       {/* Active Workspace Tab */}
-      {tab === 'archive' || !selectedSermon ? (
+      {tab === 'types' ? (
+        <SermonTypesGuideView
+          translationId={translationId}
+          onOpenPassage={onOpenPassage}
+          onStartSermonOfType={(typeId) => void handleStartSermonOfType(typeId)}
+        />
+      ) : tab === 'archive' || !selectedSermon ? (
         <SermonArchiveView
           sermons={sermons}
           allTopics={allTopics}

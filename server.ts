@@ -4,34 +4,68 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function readCliArg(flag: string): string | undefined {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === flag && args[i + 1]) {
+      return args[i + 1];
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return arg.slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
 const IS_PROD = process.env.NODE_ENV === 'production';
+const CLI_PORT = Number(readCliArg('--port'));
+const PORT =
+  (Number.isInteger(CLI_PORT) && CLI_PORT > 0 && CLI_PORT <= 65535 ? CLI_PORT : 0) ||
+  Number(process.env.PORT) ||
+  3000;
+const HOST = readCliArg('--host')?.trim() || '0.0.0.0';
 
-// Shared Gemini client for Ask study assistant
-const geminiAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+let cachedGeminiKey = '';
+let cachedGeminiAi: GoogleGenAI | null = null;
+let cachedAudioAi: GoogleGenAI | null = null;
 
-// Audio TTS requires v1beta on @google/genai
-const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+function getGeminiAi(apiKey: string): GoogleGenAI {
+  if (!cachedGeminiAi || cachedGeminiKey !== apiKey) {
+    cachedGeminiKey = apiKey;
+    cachedGeminiAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    cachedAudioAi = null;
+  }
+  return cachedGeminiAi;
+}
+
+function getAudioAi(apiKey: string): GoogleGenAI {
+  if (!cachedAudioAi || cachedGeminiKey !== apiKey) {
+    cachedGeminiKey = apiKey;
+    cachedAudioAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    cachedGeminiAi = null;
+  }
+  return cachedAudioAi;
+}
 
 const STUDIO_VOICES = new Set(['Kore', 'Charon', 'Fenrir', 'Zephyr', 'Puck']);
 const READING_STYLE_PROMPTS: Record<string, string> = {
@@ -828,7 +862,7 @@ async function startServer() {
     }
 
     try {
-      const interaction = await audioAi.interactions.create({
+      const interaction = await getAudioAi(apiKey).interactions.create({
         model: 'gemini-3.8-flash-lite-tts',
         input: [
           {
@@ -1028,7 +1062,7 @@ async function startServer() {
 
     try {
       const rawJson = await callGeminiWithRetry(
-        geminiAi,
+        getGeminiAi(apiKey),
         userInputParts.join('\n\n'),
         buildSystemInstruction(mode, tradition)
       );
@@ -1287,16 +1321,28 @@ async function startServer() {
       }
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Lampstand server listening on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`Lampstand server listening on http://${HOST}:${PORT}`);
+  });
+
+  server.on('error', (err) => {
+    console.error('Lampstand server failed to bind:', err);
+    process.exit(1);
   });
 }
 
-void startServer();
+startServer().catch((err) => {
+  console.error('Lampstand server failed to start:', err);
+  process.exit(1);
+});

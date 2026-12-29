@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { CalendarDays, Compass, Map } from 'lucide-react';
-import type { LessonProgress, VerseRef } from '../../core/types/models';
+import { CalendarDays, Compass, Map, Scale } from 'lucide-react';
+import type { LessonProgress, TranslationId, VerseRef } from '../../core/types/models';
+import { SermonTypesGuideView } from '../preach/SermonTypesGuideView';
+import type { SermonTypeId } from '../preach/sermonTypesData';
 import { StartHereView } from './StartHereView';
 import { BibleOverviewView, type OverviewDeepLink } from './BibleOverviewView';
 
-export type LearnTopTab = 'start-here' | 'overview';
+export type LearnTopTab = 'start-here' | 'overview' | 'sermon-types';
 
 export interface LearnDeepLink {
   tab: LearnTopTab;
@@ -14,6 +16,7 @@ export interface LearnDeepLink {
 
 interface LearnHubViewProps {
   progressByLesson: Record<string, LessonProgress>;
+  translationId: TranslationId;
   deepLink?: LearnDeepLink | null;
   onClearDeepLink?: () => void;
   onSaveReflection: (lessonId: string, text: string) => Promise<void>;
@@ -22,10 +25,12 @@ interface LearnHubViewProps {
   onOpenPassage: (ref: VerseRef) => void;
   onNavigateAppTab: (tab: 'prayer' | 'groups' | 'plans') => void;
   onOpen52WeekStudy?: () => void;
+  onStartSermonOfType?: (typeId: SermonTypeId) => void;
 }
 
 export function LearnHubView({
   progressByLesson,
+  translationId,
   deepLink,
   onClearDeepLink,
   onSaveReflection,
@@ -34,6 +39,7 @@ export function LearnHubView({
   onOpenPassage,
   onNavigateAppTab,
   onOpen52WeekStudy,
+  onStartSermonOfType,
 }: LearnHubViewProps) {
   const [activeTab, setActiveTab] = useState<LearnTopTab>(deepLink?.tab ?? 'start-here');
   const [initialLessonId, setInitialLessonId] = useState<string | null>(deepLink?.lessonId ?? null);
@@ -68,10 +74,10 @@ export function LearnHubView({
 
   return (
     <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 pt-5 pb-28 md:pb-16 space-y-8">
-      {/* Top-Level Section Switcher: Start Here | Bible Overview */}
+      {/* Top-Level Section Switcher: Start Here | Bible Overview | Sermon Types */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
         <div
-          className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
           role="tablist"
           aria-label="Learn sections"
         >
@@ -103,6 +109,20 @@ export function LearnHubView({
             <Map className="w-4 h-4" />
             <span>Bible Overview</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'sermon-types'}
+            onClick={() => setActiveTab('sermon-types')}
+            className={`min-h-[40px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'sermon-types'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Scale className="w-4 h-4" />
+            <span>Sermon Types</span>
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -133,11 +153,17 @@ export function LearnHubView({
           onOpenPassage={onOpenPassage}
           onNavigateRelated={handleNavigateRelated}
         />
-      ) : (
+      ) : activeTab === 'overview' ? (
         <BibleOverviewView
           deepLink={overviewDeepLink}
           onClearDeepLink={() => setOverviewDeepLink(null)}
           onOpenPassage={onOpenPassage}
+        />
+      ) : (
+        <SermonTypesGuideView
+          translationId={translationId}
+          onOpenPassage={onOpenPassage}
+          onStartSermonOfType={onStartSermonOfType}
         />
       )}
     </div>
