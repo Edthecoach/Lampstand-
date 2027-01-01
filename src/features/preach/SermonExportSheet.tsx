@@ -5,9 +5,11 @@ import {
   FileText,
   Newspaper,
   Presentation,
+  Users,
 } from 'lucide-react';
-import type { Sermon, TranslationId } from '../../core/types/models';
+import type { GroupMembership, Sermon, TranslationId } from '../../core/types/models';
 import { Sheet } from '../../core/ui/Sheet';
+import { DiscussionGuideModal } from './DiscussionGuideModal';
 import {
   buildSermonSlidePreview,
   exportBulletinInsertPdf,
@@ -23,6 +25,17 @@ interface SermonExportSheetProps {
   onClose: () => void;
   sermon: Sermon;
   translationId: TranslationId;
+  groups?: GroupMembership[];
+  onShareStudyToGroup?: (
+    groupId: string,
+    payload: {
+      title: string;
+      primaryText: Sermon['primaryText'];
+      bigIdea: string;
+      summary: string;
+      discussionQuestions: string[];
+    }
+  ) => Promise<void>;
 }
 
 const SLIDE_THEME_OPTIONS: { id: SlideThemeId; label: string; swatch: string; text: string }[] = [
@@ -36,6 +49,8 @@ export function SermonExportSheet({
   onClose,
   sermon,
   translationId,
+  groups = [],
+  onShareStudyToGroup,
 }: SermonExportSheetProps) {
   const [largePrintPdf, setLargePrintPdf] = useState(true);
   const [includePulpitNotes, setIncludePulpitNotes] = useState(true);
@@ -44,6 +59,7 @@ export function SermonExportSheet({
   const [slidePreviews, setSlidePreviews] = useState<SlidePreviewItem[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [lastExported, setLastExported] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -309,7 +325,42 @@ export function SermonExportSheet({
             </span>
           </button>
         </section>
+
+        {/* 4. Small-Group Discussion Guide */}
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 space-y-3">
+          <div className="flex items-start gap-3">
+            <Users className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                Small-Group Discussion Guide
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                Turn this sermon into a 1-page leader handout with icebreaker, observation,
+                interpretation, application, and prayer prompts—with optional Gemini refinement,
+                PDF export, or direct sharing to your Small Group.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            className="min-h-[40px] px-4 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--accent)] text-[var(--text-primary)] text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+          >
+            <Users className="w-4 h-4 text-[var(--accent)]" />
+            <span>Open Discussion Guide Builder</span>
+          </button>
+        </section>
       </div>
+
+      <DiscussionGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        sermon={sermon}
+        translationId={translationId}
+        groups={groups}
+        onShareToGroup={onShareStudyToGroup}
+      />
     </Sheet>
   );
 }

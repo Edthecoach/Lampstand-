@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark as BookmarkIcon,
+  Brain,
   Check,
   CloudOff,
   Copy,
@@ -27,11 +28,14 @@ import { RichTextViewer } from './RichTextViewer';
 import { stripRichTextSyntax } from './richText';
 import { ExportNotesSheet } from './ExportNotesSheet';
 import type { NotesSyncStatus } from './useNotes';
+import { MemoryPracticePanel } from '../memory/MemoryPracticePanel';
 import {
   formatVerseRef,
   type Bookmark,
   type Highlight,
   type HighlightColor,
+  type MemoryCard,
+  type MemoryStage,
   type Note,
   type VerseRef,
 } from '../../core/types/models';
@@ -57,10 +61,18 @@ interface NotesLibraryViewProps {
   onSetHighlight: (ref: VerseRef, color: HighlightColor) => Promise<void>;
   onRemoveHighlight: (ref: VerseRef) => Promise<void>;
   onToggleBookmark: (ref: VerseRef) => Promise<boolean>;
+  memoryCards: MemoryCard[];
+  isVerseInMemory: (bookId: string, chapter: number, verseStart: number, verseEnd?: number) => boolean;
+  onAddMemoryCard: (ref: VerseRef) => Promise<MemoryCard>;
+  onRemoveMemoryCard: (cardId: string) => Promise<void>;
+  onRecordMemoryPractice: (cardId: string, outcome: 'again' | 'advance') => Promise<void>;
+  onSetMemoryStage: (cardId: string, stage: MemoryStage) => Promise<void>;
+  initialTab?: LibraryTab | null;
+  onConsumeInitialTab?: () => void;
   onOpenPassage: (ref: VerseRef) => void;
 }
 
-type LibraryTab = 'notes' | 'highlights' | 'bookmarks';
+export type LibraryTab = 'notes' | 'highlights' | 'bookmarks' | 'memory';
 type NoteSortMode = 'updated' | 'biblical' | 'created';
 type HighlightSortMode = 'biblical' | 'recent';
 
@@ -93,6 +105,14 @@ export function NotesLibraryView({
   onSetHighlight,
   onRemoveHighlight,
   onToggleBookmark,
+  memoryCards,
+  isVerseInMemory,
+  onAddMemoryCard,
+  onRemoveMemoryCard,
+  onRecordMemoryPractice,
+  onSetMemoryStage,
+  initialTab,
+  onConsumeInitialTab,
   onOpenPassage,
 }: NotesLibraryViewProps) {
   const { preferences, isCloudSyncReady } = useAuth();
@@ -107,8 +127,14 @@ export function NotesLibraryView({
     return map;
   }, [books]);
 
-  const [tab, setTab] = useState<LibraryTab>('notes');
+  const [tab, setTab] = useState<LibraryTab>(initialTab ?? 'notes');
   const [vaultSheetOpen, setVaultSheetOpen] = useState(false);
+
+  useEffect(() => {
+    if (!initialTab) return;
+    setTab(initialTab);
+    onConsumeInitialTab?.();
+  }, [initialTab, onConsumeInitialTab]);
 
   // Notes filters
   const [noteQuery, setNoteQuery] = useState('');
@@ -399,10 +425,10 @@ export function NotesLibraryView({
         </div>
       </header>
 
-      {/* Primary Segmented Switch: Notes / Highlights / Bookmarks */}
+      {/* Primary Segmented Switch: Notes / Highlights / Bookmarks / Memory */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
-          className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+          className="inline-flex flex-wrap items-center p-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
           role="tablist"
         >
           {(
@@ -410,6 +436,7 @@ export function NotesLibraryView({
               { id: 'notes', label: 'Notes', count: notes.length, icon: FileText },
               { id: 'highlights', label: 'Highlights', count: highlights.length, icon: Highlighter },
               { id: 'bookmarks', label: 'Bookmarks', count: bookmarks.length, icon: BookmarkIcon },
+              { id: 'memory', label: 'Memory', count: memoryCards.length, icon: Brain },
             ] as const
           ).map((t) => {
             const active = tab === t.id;
@@ -871,6 +898,22 @@ export function NotesLibraryView({
                         </button>
                         <button
                           type="button"
+                          onClick={() => {
+                            void onAddMemoryCard(hl.verseRef).then(() => setTab('memory'));
+                          }}
+                          className="text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                        >
+                          {isVerseInMemory(
+                            hl.verseRef.bookId,
+                            hl.verseRef.chapter,
+                            hl.verseRef.verseStart,
+                            hl.verseRef.verseEnd
+                          )
+                            ? 'Practice memory'
+                            : 'Memorize'}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => void handleCopyHighlight(hl)}
                           className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1"
                         >
@@ -928,6 +971,22 @@ export function NotesLibraryView({
                     <div className="flex items-center gap-3 text-xs">
                       <button
                         type="button"
+                        onClick={() => {
+                          void onAddMemoryCard(bm.verseRef).then(() => setTab('memory'));
+                        }}
+                        className="text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                      >
+                        {isVerseInMemory(
+                          bm.verseRef.bookId,
+                          bm.verseRef.chapter,
+                          bm.verseRef.verseStart,
+                          bm.verseRef.verseEnd
+                        )
+                          ? 'Practice memory'
+                          : 'Memorize'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openNewNoteModal(bm.verseRef)}
                         className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
@@ -953,6 +1012,21 @@ export function NotesLibraryView({
             })
           )}
         </section>
+      )}
+
+      {/* ==================== MEMORY PRACTICE TAB ==================== */}
+      {tab === 'memory' && (
+        <MemoryPracticePanel
+          cards={memoryCards}
+          bookmarks={bookmarks}
+          highlights={highlights}
+          translationId={translationId}
+          onAddCard={onAddMemoryCard}
+          onRemoveCard={onRemoveMemoryCard}
+          onRecordPractice={onRecordMemoryPractice}
+          onSetStage={onSetMemoryStage}
+          onOpenPassage={onOpenPassage}
+        />
       )}
 
       {/* Rich-Text Note Modal (with Book/Chapter/Verse-Range Picker) */}

@@ -8,6 +8,7 @@ import {
   CloudDownload,
   Download,
   LayoutList,
+  Lightbulb,
   Play,
   Plus,
   Save,
@@ -18,12 +19,18 @@ import { getScriptureRepository } from '../../core/scripture';
 import { VersePreview } from '../../core/ui/VersePreview';
 import {
   formatVerseRef,
+  type Illustration,
   type PulpitHighlightColor,
   type Sermon,
   type SermonBlock,
   type TranslationId,
   type VerseRef,
 } from '../../core/types/models';
+import {
+  buildSermonBlockFromIllustration,
+  type IllustrationDraftInput,
+} from './illustrationHelpers';
+import { IllustrationPickerModal } from './IllustrationPickerModal';
 import {
   makeBlockId,
   SERMON_BLOCK_TYPE_LABELS,
@@ -42,6 +49,8 @@ interface SermonEditorViewProps {
   onBackToArchive: () => void;
   onOpenOutlineBuilder?: () => void;
   onOpenPassage: (ref: VerseRef) => void;
+  illustrations?: Illustration[];
+  onSaveIllustration?: (draft: IllustrationDraftInput) => Promise<Illustration>;
 }
 
 const BLOCK_TYPES: SermonBlock['type'][] = [
@@ -64,6 +73,8 @@ export function SermonEditorView({
   onBackToArchive,
   onOpenOutlineBuilder,
   onOpenPassage,
+  illustrations = [],
+  onSaveIllustration,
 }: SermonEditorViewProps) {
   const repo = getScriptureRepository();
   const books = useMemo(() => repo.getBooks(), [repo]);
@@ -87,6 +98,7 @@ export function SermonEditorView({
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [cachingOffline, setCachingOffline] = useState(false);
+  const [illustrationPickerOpen, setIllustrationPickerOpen] = useState(false);
 
   // Sync form state when user switches to a different sermon
   useEffect(() => {
@@ -598,6 +610,16 @@ export function SermonEditorView({
                 <span>{SERMON_BLOCK_TYPE_LABELS[bt]}</span>
               </button>
             ))}
+            {illustrations.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setIllustrationPickerOpen(true)}
+                className="min-h-[34px] px-2.5 rounded-lg border border-[var(--accent)]/45 bg-[var(--accent-soft)] hover:border-[var(--accent)] text-xs font-medium text-[var(--accent)] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+              >
+                <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>From Library</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -841,6 +863,25 @@ export function SermonEditorView({
           })}
         </div>
       </section>
+
+      {illustrationPickerOpen && (
+        <IllustrationPickerModal
+          open={illustrationPickerOpen}
+          onClose={() => setIllustrationPickerOpen(false)}
+          illustrations={illustrations}
+          translationId={translationId}
+          defaultPassageRef={primaryText}
+          defaultTheme={bigIdea || title}
+          defaultSection="illustrations"
+          showSectionSelector={false}
+          onPickIllustration={(illustration, section) => {
+            setBlocks((prev) => [...prev, buildSermonBlockFromIllustration(illustration, section)]);
+            setDirty(true);
+          }}
+          onSaveBrainstormedIdea={onSaveIllustration}
+          onOpenPassage={onOpenPassage}
+        />
+      )}
     </div>
   );
 }

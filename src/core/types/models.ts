@@ -192,6 +192,24 @@ export interface Bookmark {
   updatedAt: string;
 }
 
+// 5c. MemoryCard (Private Scripture memorization card anchored strictly to canonical VerseRef)
+export type MemoryStage = 0 | 1 | 2 | 3;
+
+export interface MemoryCard {
+  id: string;
+  ownerId: string;
+  verseRef: VerseRef;
+  /** 0 = Read, 1 = Key words hidden, 2 = First letters, 3 = Full recall */
+  stage: MemoryStage;
+  reviewCount: number;
+  mastered: boolean;
+  /** YYYY-MM-DD local date when next gentle review is suggested */
+  nextReviewDate: string;
+  lastPracticedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ReadingPlanPassage extends VerseRef {
   displayLabel?: string;
 }

@@ -35,6 +35,7 @@ export const VALID_STATUSES = new Set<Sermon['status']>([
 export interface UpdateSermonPatch {
   title: string;
   subtitle?: string;
+  seriesId?: string;
   seriesTitle?: string;
   preachDate?: string;
   location?: string;
@@ -136,9 +137,13 @@ export function sanitizeBlocks(blocks: SermonBlock[]): SermonBlock[] {
 }
 
 export function sanitizePatch(patch: UpdateSermonPatch): UpdateSermonPatch {
+  const cleanSeriesId = patch.seriesId
+    ? patch.seriesId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128)
+    : undefined;
   return {
     title: patch.title.trim().slice(0, 160) || 'Untitled Sermon',
     subtitle: (patch.subtitle ?? '').trim().slice(0, 200),
+    ...(cleanSeriesId ? { seriesId: cleanSeriesId } : {}),
     seriesTitle: (patch.seriesTitle ?? '').trim().slice(0, 120),
     preachDate: sanitizePreachDate(patch.preachDate),
     location: (patch.location ?? '').trim().slice(0, 120),

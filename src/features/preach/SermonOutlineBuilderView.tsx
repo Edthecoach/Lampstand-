@@ -10,6 +10,7 @@ import {
   Download,
   FileEdit,
   GripVertical,
+  Lightbulb,
   Maximize2,
   Minimize2,
   Play,
@@ -21,12 +22,18 @@ import { getScriptureRepository } from '../../core/scripture';
 import { VersePreview } from '../../core/ui/VersePreview';
 import {
   formatVerseRef,
+  type Illustration,
   type Sermon,
   type SermonBlock,
   type SermonSectionZone,
   type TranslationId,
   type VerseRef,
 } from '../../core/types/models';
+import {
+  insertIllustrationIntoSermonBlocks,
+  type IllustrationDraftInput,
+} from './illustrationHelpers';
+import { IllustrationPickerModal } from './IllustrationPickerModal';
 import {
   computeOutlinePacing,
   duplicateOutlineBlock,
@@ -55,6 +62,8 @@ interface SermonOutlineBuilderViewProps {
   onEnterPulpit: (sermon: Sermon) => void;
   onOpenExport: (sermon: Sermon) => void;
   onOpenPassage: (ref: VerseRef) => void;
+  illustrations?: Illustration[];
+  onSaveIllustration?: (draft: IllustrationDraftInput) => Promise<Illustration>;
 }
 
 type DragPayload =
@@ -91,6 +100,8 @@ export function SermonOutlineBuilderView({
   onEnterPulpit,
   onOpenExport,
   onOpenPassage,
+  illustrations = [],
+  onSaveIllustration,
 }: SermonOutlineBuilderViewProps) {
   const repo = getScriptureRepository();
   const books = useMemo(() => repo.getBooks(), [repo]);
@@ -113,6 +124,8 @@ export function SermonOutlineBuilderView({
   const [dragState, setDragState] = useState<DragPayload | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const [illustrationPickerSection, setIllustrationPickerSection] =
+    useState<SermonSectionZone | null>(null);
 
   useEffect(() => {
     if (!activeSermon) {
@@ -227,6 +240,18 @@ export function SermonOutlineBuilderView({
       placeholder: meta.description,
     };
     handleAddPaletteTemplate(template, section);
+  };
+
+  const handleInsertIllustration = (
+    illustration: Illustration,
+    section: SermonSectionZone
+  ) => {
+    const result = insertIllustrationIntoSermonBlocks(blocks, illustration, section);
+    setBlocks(result.blocks);
+    setActiveSection(section);
+    setDirty(true);
+    const secName = OUTLINE_SECTIONS.find((s) => s.id === section)?.title ?? section;
+    setAnnouncement(`Inserted illustration "${illustration.title}" into ${secName}.`);
   };
 
   const updateBlock = (blockId: string, patch: Partial<SermonBlock>) => {
@@ -694,6 +719,19 @@ export function SermonOutlineBuilderView({
                 </div>
               ))}
             </div>
+
+            {illustrations.length > 0 && (
+              <div className="pt-2 border-t border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  onClick={() => setIllustrationPickerSection(activeSection)}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] hover:border-[var(--accent)] text-xs font-medium text-[var(--accent)] inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Lightbulb className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Insert from Illustration Library</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Quick-Start New Outline from a Sermon Type */}
@@ -765,17 +803,32 @@ export function SermonOutlineBuilderView({
                     <p className="text-xs text-[var(--text-secondary)]">{sec.description}</p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleAddQuickBlockToSection(sec.id);
-                    }}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                    <span>Add to {sec.shortTitle}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {sec.id === 'illustrations' && illustrations.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIllustrationPickerSection('illustrations');
+                        }}
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--accent-soft)] hover:border-[var(--accent)] text-xs font-medium text-[var(--accent)] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                      >
+                        <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Pick from Library</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAddQuickBlockToSection(sec.id);
+                      }}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                      <span>Add to {sec.shortTitle}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Section Cards or Empty Drop Placeholder */}
@@ -1139,6 +1192,23 @@ export function SermonOutlineBuilderView({
           </div>
         </div>
       </div>
+
+      {/* Inline Illustration Library Picker Modal */}
+      {illustrationPickerSection && (
+        <IllustrationPickerModal
+          open={Boolean(illustrationPickerSection)}
+          onClose={() => setIllustrationPickerSection(null)}
+          illustrations={illustrations}
+          translationId={translationId}
+          defaultPassageRef={activeSermon.primaryText}
+          defaultTheme={bigIdea || title}
+          defaultSection={illustrationPickerSection}
+          showSectionSelector
+          onPickIllustration={handleInsertIllustration}
+          onSaveBrainstormedIdea={onSaveIllustration}
+          onOpenPassage={onOpenPassage}
+        />
+      )}
     </div>
   );
 }

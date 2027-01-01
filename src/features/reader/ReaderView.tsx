@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark as BookmarkIcon,
   BookText,
+  Brain,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -52,6 +53,7 @@ import { StudySidePanel, type StudyPanelTab } from '../study/StudySidePanel';
 import { BookChapterSheet } from './BookChapterSheet';
 import { ScriptureSearchSheet } from './ScriptureSearchSheet';
 import { ShareVerseSheet } from './ShareVerseSheet';
+import { VerseComparePanel } from './VerseComparePanel';
 import { VerseNoteModal } from './VerseNoteModal';
 
 export interface FocusVerseRange {
@@ -74,6 +76,8 @@ interface ReaderViewProps {
   bookmarks: Bookmark[];
   isVerseBookmarked: (bookId: string, chapter: number, verse: number) => boolean;
   onToggleBookmark: (ref: VerseRef) => Promise<boolean>;
+  isVerseInMemory?: (bookId: string, chapter: number, verse: number) => boolean;
+  onToggleMemory?: (ref: VerseRef) => Promise<boolean>;
   notes: Note[];
   chapterNotes: Note[];
   existingTags: string[];
@@ -156,6 +160,8 @@ export function ReaderView({
   bookmarks,
   isVerseBookmarked,
   onToggleBookmark,
+  isVerseInMemory,
+  onToggleMemory,
   notes,
   chapterNotes,
   existingTags,
@@ -219,6 +225,7 @@ export function ReaderView({
   const [hoveredNoteRange, setHoveredNoteRange] = useState<FocusVerseRange | undefined>(undefined);
   const [wordGuideEnabled, setWordGuideEnabled] = useState(true);
   const [activeWordPopover, setActiveWordPopover] = useState<ActiveWordPopover | null>(null);
+  const [compareVerseOpen, setCompareVerseOpen] = useState(false);
 
   const swipeContainerRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -356,9 +363,15 @@ export function ReaderView({
     ? getNotesForVerse(selectedVerse.bookId, selectedVerse.chapter, selectedVerse.verse)
     : [];
 
+  const selectedInMemory =
+    selectedVerse && isVerseInMemory
+      ? isVerseInMemory(selectedVerse.bookId, selectedVerse.chapter, selectedVerse.verse)
+      : false;
+
   const handleSelectVerse = (verse: Verse) => {
     const togglingOff = selectedVerse?.id === verse.id;
     setSelectedVerse(togglingOff ? null : verse);
+    setCompareVerseOpen(false);
     if (!togglingOff) {
       onRememberVersePosition({
         bookId: verse.bookId,
@@ -723,7 +736,50 @@ export function ReaderView({
           <Share2 className="w-4 h-4 text-[var(--text-muted)]" />
           <span>Share</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setCompareVerseOpen((prev) => !prev)}
+          aria-pressed={compareVerseOpen}
+          className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+            compareVerseOpen
+              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
+          }`}
+        >
+          <Columns2 className="w-4 h-4" />
+          <span>Compare</span>
+        </button>
+
+        {onToggleMemory && (
+          <button
+            type="button"
+            onClick={() => void onToggleMemory(ref)}
+            aria-pressed={selectedInMemory}
+            className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+              selectedInMemory
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)]'
+            }`}
+          >
+            <Brain className="w-4 h-4" />
+            <span>{selectedInMemory ? 'In Memory' : 'Memorize'}</span>
+          </button>
+        )}
       </div>
+
+      {compareVerseOpen && (
+        <VerseComparePanel
+          verseRef={ref}
+          bookName={verse.bookName}
+          activeTranslationId={verse.translationId}
+          onOpenFullParallel={() => {
+            setCompareVerseOpen(false);
+            setSelectedVerse(null);
+            if (!parallelEnabled) handleToggleParallel();
+          }}
+        />
+      )}
 
       <div className={onAskAboutPassage ? 'grid grid-cols-1 sm:grid-cols-2 gap-2' : ''}>
         {onAskAboutPassage && (

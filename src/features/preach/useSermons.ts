@@ -94,7 +94,7 @@ function isNetworkUnavailableError(error: unknown): boolean {
 }
 
 function buildCreateFirestorePayload(uid: string, s: Sermon): Record<string, unknown> {
-  return {
+  const payload: Record<string, unknown> = {
     ownerId: uid,
     title: s.title,
     subtitle: s.subtitle ?? '',
@@ -113,11 +113,15 @@ function buildCreateFirestorePayload(uid: string, s: Sermon): Record<string, unk
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (s.seriesId && /^[a-zA-Z0-9_-]{1,128}$/.test(s.seriesId)) {
+    payload.seriesId = s.seriesId;
+  }
+  return payload;
 }
 
 function buildUpdateFirestorePayload(patch: UpdateSermonPatch): Record<string, unknown> {
   const clean = sanitizePatch(patch);
-  return {
+  const payload: Record<string, unknown> = {
     title: clean.title,
     subtitle: clean.subtitle ?? '',
     seriesTitle: clean.seriesTitle ?? '',
@@ -133,6 +137,10 @@ function buildUpdateFirestorePayload(patch: UpdateSermonPatch): Record<string, u
     estimatedMinutes: clean.estimatedMinutes ?? 30,
     updatedAt: serverTimestamp(),
   };
+  if (clean.seriesId) {
+    payload.seriesId = clean.seriesId;
+  }
+  return payload;
 }
 
 export function useSermons() {

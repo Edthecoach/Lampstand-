@@ -1221,6 +1221,467 @@ async function startServer() {
     }
   });
 
+  // Opt-in Gemini illustration angle brainstorming for pastors & Bible study leaders
+  const ILLUSTRATION_BRAINSTORM_SCHEMA = {
+    type: 'object',
+    properties: {
+      ideas: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            title: {
+              type: 'string',
+              description: 'Memorable, grounded title for the illustration angle (4 to 10 words).',
+            },
+            category: {
+              type: 'string',
+              enum: ['story', 'quote', 'metaphor', 'historical', 'personal'],
+              description: 'Best fitting illustration category.',
+            },
+            angleSummary: {
+              type: 'string',
+              description: 'One concise sentence explaining how this angle illuminates the passage or theme.',
+            },
+            draftBody: {
+              type: 'string',
+              description: 'A clear, vivid 3 to 5 sentence sermon-ready illustration draft in plain, pastoral language (NEVER quote verbatim Bible verses).',
+            },
+            sourceAttribution: {
+              type: 'string',
+              description: 'Short source note such as Everyday Analogy, Historical Context, or Personal Prompt (never fabricate fake statistics or fake quotes).',
+            },
+            tags: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '2 to 4 lowercase single-word or hyphenated topic tags.',
+            },
+            linkedVerseRefs: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  bookId: { type: 'string' },
+                  chapter: { type: 'integer' },
+                  verseStart: { type: 'integer' },
+                  verseEnd: { type: 'integer' },
+                },
+                required: ['bookId', 'chapter', 'verseStart'],
+              },
+              description: '1 to 3 canonical USFM Scripture references that Lampstand will render verbatim.',
+            },
+          },
+          required: ['title', 'category', 'angleSummary', 'draftBody', 'tags', 'linkedVerseRefs'],
+        },
+      },
+    },
+    required: ['ideas'],
+  };
+
+  app.post('/api/illustrations/brainstorm', async (req: Request, res: Response) => {
+    const clientKey = req.ip || 'unknown';
+    if (!checkAskRateLimit(`ill:${clientKey}`)) {
+      res.status(429).json({
+        error: 'You have brainstormed several illustration ideas in a row. Please pause briefly and try again.',
+      });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server yet. Please check Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid request payload.' });
+      return;
+    }
+
+    const theme = typeof body.theme === 'string' ? body.theme.trim().slice(0, 400) : '';
+    const bigIdea = typeof body.bigIdea === 'string' ? body.bigIdea.trim().slice(0, 400) : '';
+    const audience = typeof body.audience === 'string' ? body.audience.trim().slice(0, 120) : '';
+    const preferredCategory =
+      typeof body.category === 'string' &&
+      ['story', 'quote', 'metaphor', 'historical', 'personal'].includes(body.category)
+        ? body.category
+        : 'any';
+
+    let passageSummary = '';
+    let anchorRef: { bookId: string; chapter: number; verseStart: number; verseEnd?: number } | null = null;
+    if (body.passageRef && typeof body.passageRef === 'object') {
+      const pr = body.passageRef as Record<string, unknown>;
+      const bookId = typeof pr.bookId === 'string' ? pr.bookId.trim().toUpperCase() : '';
+      const bookName = typeof pr.bookName === 'string' ? pr.bookName.trim().slice(0, 60) : bookId;
+      const chapter = Number(pr.chapter);
+      const verseStart = Number(pr.verseStart);
+      const verseEnd = pr.verseEnd !== undefined ? Number(pr.verseEnd) : undefined;
+      if (
+        VALID_BOOK_IDS.has(bookId) &&
+        Number.isInteger(chapter) &&
+        chapter >= 1 &&
+        chapter <= 150 &&
+        Number.isInteger(verseStart) &&
+        verseStart >= 1 &&
+        verseStart <= 176
+      ) {
+        const cleanEnd =
+          verseEnd !== undefined &&
+          Number.isInteger(verseEnd) &&
+          verseEnd > verseStart &&
+          verseEnd <= Math.min(176, verseStart + 25)
+            ? verseEnd
+            : undefined;
+        anchorRef = {
+          bookId,
+          chapter,
+          verseStart,
+          ...(cleanEnd ? { verseEnd: cleanEnd } : {}),
+        };
+        passageSummary = `${bookName} ${chapter}:${verseStart}${cleanEnd ? `-${cleanEnd}` : ''} (${bookId})`;
+      }
+    }
+
+    if (!theme && !passageSummary && !bigIdea) {
+      res.status(400).json({
+        error: 'Enter a sermon theme, Big Idea, or Scripture passage to brainstorm illustration angles.',
+      });
+      return;
+    }
+
+    const systemInstruction = [
+      'You are a calm, thoughtful homiletics and Bible teaching assistant inside Lampstand.',
+      'Your task is to propose 3 distinct, fresh, congregation-ready sermon illustration angles or analogies for a pastor or Bible study leader.',
+      '',
+      'NON-NEGOTIABLE INTEGRITY RULES:',
+      '1. NEVER quote, transcribe, or fabricate verbatim Bible verse text inside title, angleSummary, or draftBody. Lampstand renders Scripture verbatim from its public-domain Bible layer using your linkedVerseRefs.',
+      '2. NEVER invent fake historical facts, fake statistics, or apocryphal celebrity quotes. Prefer vivid everyday metaphors, grounded biblical-world context, honest personal-reflection prompts the preacher can adapt, or well-established classic imagery.',
+      '3. Keep tone warm, dignified, concrete, and free of clichés or manipulation. Each idea should genuinely clarify the biblical truth rather than distract from it.',
+      '4. Vary the 3 ideas (e.g., an everyday metaphor, a relatable human-scene story or personal prompt, and a historical/cultural angle) unless the user requested a specific category.',
+      '5. Always return valid JSON matching the schema with 1 to 3 accurate canonical USFM bookId references in linkedVerseRefs.',
+    ].join('\n');
+
+    const promptParts = [
+      passageSummary ? `Scripture anchor: ${passageSummary}` : '',
+      theme ? `Sermon topic or tension: ${theme}` : '',
+      bigIdea ? `Sermon Big Idea: ${bigIdea}` : '',
+      audience ? `Congregation / audience context: ${audience}` : '',
+      preferredCategory !== 'any'
+        ? `Preferred illustration style: ${preferredCategory} (lead with this style, keeping variety across the 3 ideas).`
+        : 'Provide 3 varied illustration angles (e.g., metaphor, story/personal prompt, historical/cultural).',
+    ].filter(Boolean);
+
+    try {
+      const interaction = await getGeminiAi(apiKey).interactions.create({
+        model: 'gemini-helium',
+        input: promptParts.join('\n'),
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: ILLUSTRATION_BRAINSTORM_SCHEMA,
+        },
+      });
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'Gemini returned an empty response. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as { ideas?: unknown };
+      const rawIdeas = Array.isArray(parsed.ideas) ? parsed.ideas : [];
+      const allowedCategories = new Set(['story', 'quote', 'metaphor', 'historical', 'personal']);
+
+      const ideas = rawIdeas
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+        .slice(0, 3)
+        .map((item) => {
+          const cleanRefs = sanitizeCitations(
+            Array.isArray(item.linkedVerseRefs)
+              ? item.linkedVerseRefs.map((r) =>
+                  r && typeof r === 'object' ? { ...(r as Record<string, unknown>), note: 'Anchor' } : r
+                )
+              : []
+          ).map(({ bookId, chapter, verseStart, verseEnd }) => ({
+            bookId,
+            chapter,
+            verseStart,
+            ...(verseEnd ? { verseEnd } : {}),
+          }));
+
+          if (cleanRefs.length === 0 && anchorRef) {
+            cleanRefs.push(anchorRef);
+          }
+
+          const rawCat = typeof item.category === 'string' ? item.category.trim().toLowerCase() : 'metaphor';
+          const tags = Array.isArray(item.tags)
+            ? item.tags
+                .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+                .map((t) => t.trim().toLowerCase().replace(/^#+/, '').slice(0, 40))
+                .slice(0, 6)
+            : [];
+
+          return {
+            title:
+              typeof item.title === 'string' && item.title.trim()
+                ? item.title.trim().slice(0, 140)
+                : 'Illustration Angle',
+            category: allowedCategories.has(rawCat) ? rawCat : 'metaphor',
+            angleSummary:
+              typeof item.angleSummary === 'string' ? item.angleSummary.trim().slice(0, 260) : '',
+            draftBody:
+              typeof item.draftBody === 'string' ? item.draftBody.trim().slice(0, 2500) : '',
+            sourceAttribution:
+              typeof item.sourceAttribution === 'string' && item.sourceAttribution.trim()
+                ? item.sourceAttribution.trim().slice(0, 120)
+                : 'Gemini Brainstorm (Adapt in your own voice)',
+            tags,
+            linkedVerseRefs: cleanRefs.slice(0, 3),
+          };
+        })
+        .filter((idea) => idea.draftBody.length > 0);
+
+      if (ideas.length === 0) {
+        res.status(502).json({ error: 'Could not generate illustration angles right now. Try rephrasing your theme.' });
+        return;
+      }
+
+      res.json({ ideas });
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status)
+          : 500;
+      const errMsg = err instanceof Error ? err.message : String(err);
+
+      if (status === 403 || errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED')) {
+        res.status(403).json({
+          error: 'The Gemini API key could not be verified. Please check Settings > Secrets.',
+        });
+        return;
+      }
+      if (status === 429 || errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('429')) {
+        res.status(429).json({
+          error: 'Gemini API quota or rate limit reached right now. Please wait a moment and try again.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: 'Unable to reach Gemini right now. Please try again shortly.',
+      });
+    }
+  });
+
+  const DISCUSSION_GUIDE_SCHEMA = {
+    type: 'object',
+    properties: {
+      icebreaker: {
+        type: 'string',
+        description: 'Warm, approachable opening question anyone in a small group can answer.',
+      },
+      passageOverview: {
+        type: 'string',
+        description:
+          '2 to 3 sentence plain-language summary of how the sermon passage flows, without quoting Scripture verbatim.',
+      },
+      observationQuestions: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '2 to 3 questions helping the group notice what the passage says.',
+      },
+      interpretationQuestions: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '2 to 3 questions exploring meaning, context, and the Big Idea.',
+      },
+      applicationQuestions: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '2 to 3 practical questions for living out the passage this week.',
+      },
+      prayerPrompts: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '2 short, warm prayer prompts closing the group gathering.',
+      },
+      relatedVerseRefs: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            bookId: { type: 'string' },
+            chapter: { type: 'integer' },
+            verseStart: { type: 'integer' },
+            verseEnd: { type: 'integer' },
+          },
+          required: ['bookId', 'chapter', 'verseStart'],
+        },
+        description: '1 to 3 supporting canonical 3-letter USFM Scripture references.',
+      },
+    },
+    required: [
+      'icebreaker',
+      'passageOverview',
+      'observationQuestions',
+      'interpretationQuestions',
+      'applicationQuestions',
+      'prayerPrompts',
+      'relatedVerseRefs',
+    ],
+  };
+
+  app.post('/api/sermons/discussion-guide', async (req: Request, res: Response) => {
+    const clientIp =
+      (typeof req.headers['x-forwarded-for'] === 'string'
+        ? req.headers['x-forwarded-for'].split(',')[0].trim()
+        : req.ip) || 'unknown';
+
+    if (!checkAskRateLimit(`guide:${clientIp}`)) {
+      res.status(429).json({
+        error: 'Too many requests right now. Please pause a minute and try again.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : '';
+    const bigIdea = typeof body.bigIdea === 'string' ? body.bigIdea.trim().slice(0, 600) : '';
+    const passageLabel =
+      typeof body.passageLabel === 'string' ? body.passageLabel.trim().slice(0, 120) : '';
+    const points = Array.isArray(body.points)
+      ? body.points
+          .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+          .map((p) => p.trim().slice(0, 220))
+          .slice(0, 8)
+      : [];
+
+    if (!title && !bigIdea && !passageLabel) {
+      res.status(400).json({
+        error: 'Provide a sermon title, Big Idea, or Scripture passage to draft a discussion guide.',
+      });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'Gemini is not configured on this server yet. Please check Settings > Secrets.',
+      });
+      return;
+    }
+
+    try {
+      const ai = getGeminiAi(apiKey);
+      const userPrompt = [
+        title ? `Sermon title: ${title}` : '',
+        passageLabel ? `Primary Scripture passage: ${passageLabel}` : '',
+        bigIdea ? `Big Idea: ${bigIdea}` : '',
+        points.length > 0 ? `Main points & applications:\n- ${points.join('\n- ')}` : '',
+        'Draft a warm, practical 1-page small-group Bible study discussion guide based on this sermon.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const systemInstruction = [
+        'You are a calm, pastorally wise small-group study curriculum helper inside Lampstand.',
+        'NON-NEGOTIABLE RULES:',
+        '1. NEVER quote, transcribe, or fabricate verbatim Bible verse text anywhere in the JSON fields. Lampstand renders verbatim Scripture separately from its public-domain Bible layer.',
+        '2. Keep questions open-ended, clear, conversational, and free of seminary jargon so both newcomers and seasoned believers feel welcome.',
+        '3. Follow the Observation -> Interpretation -> Application -> Prayer rhythm cleanly.',
+        '4. Return strictly valid JSON matching the requested schema.',
+      ].join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: userPrompt,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: DISCUSSION_GUIDE_SCHEMA,
+        },
+      });
+
+      const rawText = interaction.output_text?.trim() ?? '';
+      if (!rawText) {
+        res.status(502).json({ error: 'Gemini returned an empty response. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const cleanList = (val: unknown, max: number): string[] =>
+        Array.isArray(val)
+          ? val
+              .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+              .map((s) => s.trim().slice(0, 320))
+              .slice(0, max)
+          : [];
+
+      const relatedVerseRefs = sanitizeCitations(
+        Array.isArray(parsed.relatedVerseRefs)
+          ? parsed.relatedVerseRefs.map((r) =>
+              r && typeof r === 'object' ? { ...(r as Record<string, unknown>), note: 'Related' } : r
+            )
+          : []
+      )
+        .map(({ bookId, chapter, verseStart, verseEnd }) => ({
+          bookId,
+          chapter,
+          verseStart,
+          ...(verseEnd ? { verseEnd } : {}),
+        }))
+        .slice(0, 3);
+
+      res.json({
+        guide: {
+          icebreaker:
+            typeof parsed.icebreaker === 'string' ? parsed.icebreaker.trim().slice(0, 360) : '',
+          passageOverview:
+            typeof parsed.passageOverview === 'string'
+              ? parsed.passageOverview.trim().slice(0, 600)
+              : '',
+          observationQuestions: cleanList(parsed.observationQuestions, 4),
+          interpretationQuestions: cleanList(parsed.interpretationQuestions, 4),
+          applicationQuestions: cleanList(parsed.applicationQuestions, 4),
+          prayerPrompts: cleanList(parsed.prayerPrompts, 3),
+          relatedVerseRefs,
+        },
+      });
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status)
+          : 500;
+      const errMsg = err instanceof Error ? err.message : String(err);
+
+      if (status === 403 || errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED')) {
+        res.status(403).json({
+          error: 'The Gemini API key could not be verified. Please check Settings > Secrets.',
+        });
+        return;
+      }
+      if (status === 429 || errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('429')) {
+        res.status(429).json({
+          error: 'Gemini API quota or rate limit reached right now. Please wait a moment and try again.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: 'Unable to reach Gemini right now. You can still use or edit the local guide below.',
+      });
+    }
+  });
+
   // Public-domain Full Bible Scripture proxy (all 66 books, 1,189 chapters across WEB, KJV, BSB)
   app.get('/api/scripture/:translation/:bookId/:chapter', async (req: Request, res: Response) => {
     const clientIp =

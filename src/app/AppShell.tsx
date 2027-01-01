@@ -8,34 +8,47 @@ import {
   FileText,
   Flame,
   HeartHandshake,
+  LayoutGrid,
   Lightbulb,
   LogIn,
   MailCheck,
   MessageCircleQuestion,
   QrCode,
   ScrollText,
+  Search,
   Settings,
   Shield,
   SlidersHorizontal,
   Sparkles,
   UserCircle2,
   Users,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../core/firebase/auth';
 import { useSubscription } from '../core/billing/SubscriptionContext';
 import { ProGateCard } from '../core/billing/ProGateCard';
 import { trackPrivacyEvent } from '../core/analytics/privacyAnalytics';
 import { getScriptureRepository } from '../core/scripture';
-import type { AppMode, VerseRef } from '../core/types/models';
+import type {
+  AppMode,
+  Illustration,
+  Sermon,
+  SermonSectionZone,
+  VerseRef,
+} from '../core/types/models';
 import { AudioPlayerProvider } from '../features/audio/AudioPlayerContext';
 import { AudioPlayerBar } from '../features/audio/AudioPlayerBar';
 import { ReaderView, type FocusVerseRange } from '../features/reader/ReaderView';
 import { useHighlights } from '../features/highlights/useHighlights';
 import { useBookmarks } from '../features/bookmarks/useBookmarks';
 import { useNotes } from '../features/notes/useNotes';
-import { NotesLibraryView } from '../features/notes/NotesLibraryView';
+import { NotesLibraryView, type LibraryTab } from '../features/notes/NotesLibraryView';
+import { useMemoryCards } from '../features/memory/useMemoryCards';
 import { ReadingPlansView } from '../features/reading-plans/ReadingPlansView';
-import { FIFTY_TWO_WEEK_STUDY_ID } from '../features/reading-plans/curatedPlans';
+import {
+  CURATED_READING_PLANS,
+  FIFTY_TWO_WEEK_STUDY_ID,
+} from '../features/reading-plans/curatedPlans';
 import { usePlanProgress } from '../features/reading-plans/usePlanProgress';
 import {
   readReminderSettings,
@@ -46,23 +59,29 @@ import {
 import { PrayerView } from '../features/prayer/PrayerView';
 import { usePrayers } from '../features/prayer/usePrayers';
 import { GroupsView } from '../features/groups/GroupsView';
+import { useLeaderGroupSharing } from '../features/groups/useLeaderGroupSharing';
 import { LearnHubView, type LearnDeepLink } from '../features/learn/LearnHubView';
 import { useLessonProgress } from '../features/learn/useLessonProgress';
 import type { OverviewDeepLink } from '../features/learn/BibleOverviewView';
 import { AskView } from '../features/ask/AskView';
 import { StudyHubView, type StudyDeepLink } from '../features/study/StudyHubView';
 import { buildStarterOutlineDraft, useStudyOutlines } from '../features/study/useStudyOutlines';
-import { PreachHubView } from '../features/preach/PreachHubView';
-import { buildTypedSermonDraft } from '../features/preach/sermonTemplates';
+import { IllustrationLibraryView } from '../features/preach/IllustrationLibraryView';
+import { insertIllustrationIntoSermonBlocks } from '../features/preach/illustrationHelpers';
+import { PreachHubView, type PreachWorkspaceTab } from '../features/preach/PreachHubView';
+import { buildBlankSermonDraft, buildTypedSermonDraft } from '../features/preach/sermonTemplates';
 import type { SermonTypeId } from '../features/preach/sermonTypesData';
+import { useIllustrations } from '../features/preach/useIllustrations';
 import { useSermons } from '../features/preach/useSermons';
+import { useSermonSeries } from '../features/preach/useSermonSeries';
+import { QuickJumpModal } from '../features/search/QuickJumpModal';
+import type { QuickJumpTarget } from '../features/search/quickJumpHelpers';
 import { AppearanceSheet } from '../features/settings/AppearanceSheet';
 import { SettingsView } from '../features/settings/SettingsView';
 import { GuideView } from '../features/guide/GuideView';
 import { AdminView } from '../features/admin/AdminView';
 import { AuthSheet } from '../features/auth/AuthSheet';
 import { OnboardingFlow } from '../features/onboarding/OnboardingFlow';
-import { PhasePreviewView } from './PhasePreviewView';
 
 type NavDestination =
   | 'read'
@@ -163,8 +182,12 @@ function AppShellInner() {
   const [pendingGroupInviteCode, setPendingGroupInviteCode] = useState<string | null>(null);
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
   const [pendingSermonId, setPendingSermonId] = useState<string | null>(null);
+  const [pendingNotesTab, setPendingNotesTab] = useState<LibraryTab | null>(null);
+  const [pendingPreachTab, setPendingPreachTab] = useState<PreachWorkspaceTab | null>(null);
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [authSheetOpen, setAuthSheetOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [manualOnboardingOpen, setManualOnboardingOpen] = useState(false);
   const [onboardingDismissedThisSession, setOnboardingDismissedThisSession] = useState(false);
 
@@ -221,6 +244,7 @@ function AppShellInner() {
       'groups',
       'notes',
       'sermons',
+      'illustrations',
       'guide',
       'admin',
       'settings',
@@ -293,6 +317,37 @@ function AppShellInner() {
     cacheSermonForOfflinePulpit,
     syncNow: syncSermonsNow,
   } = useSermons();
+
+  const {
+    personalIllustrations,
+    curatedIllustrations,
+    allIllustrations,
+    allTags: illustrationTags,
+    isCloudSynced: illustrationsCloudSynced,
+    createIllustration,
+    updateIllustration,
+    deleteIllustration,
+    saveCuratedCopy,
+  } = useIllustrations();
+
+  const {
+    cards: memoryCards,
+    isVerseInMemory,
+    addMemoryCard,
+    removeMemoryCard,
+    toggleMemoryCard,
+    recordPracticeResult,
+    setCardStage,
+  } = useMemoryCards();
+
+  const {
+    seriesList,
+    createSeries,
+    updateSeries,
+    deleteSeries,
+  } = useSermonSeries();
+
+  const { leaderGroups, shareStudyToGroup } = useLeaderGroupSharing();
 
   const [reminderSettings, setReminderSettings] = useState<DailyReminderSettings>(() =>
     readReminderSettings()
@@ -393,15 +448,21 @@ function AppShellInner() {
       activeTab !== 'admin' &&
       activeTab !== 'study' &&
       activeTab !== 'sermons' &&
+      activeTab !== 'illustrations' &&
       !navItems.some((item) => item.id === activeTab)
     ) {
       setActiveTab('read');
     }
   }, [mode, navItems, activeTab]);
 
-  // Global keyboard navigation: Alt+1..7 jumps across primary navigation items, Alt+S Settings, Alt+H How to Use & QR, Alt+A Admin
+  // Global keyboard navigation: Cmd/Ctrl+K Quick Jump, Alt+1..7 primary nav, Alt+S Settings, Alt+H How to Use & QR, Alt+A Admin
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickJumpOpen((prev) => !prev);
+        return;
+      }
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
       const target = e.target as HTMLElement | null;
       if (
@@ -568,6 +629,108 @@ function AppShellInner() {
     [createNote, updateNote]
   );
 
+  const handleInsertIllustrationIntoSermon = useCallback(
+    async (
+      sermonId: string | 'create-new',
+      illustration: Illustration,
+      section: SermonSectionZone
+    ): Promise<Sermon> => {
+      const repo = getScriptureRepository();
+      if (sermonId === 'create-new') {
+        const anchorRef = illustration.linkedVerseRefs[0];
+        const bookId = anchorRef?.bookId ?? currentBookId;
+        const chapter = anchorRef?.chapter ?? currentChapter;
+        const book = repo.getBook(bookId);
+        const speaker = profile?.displayName || firebaseUser?.displayName || undefined;
+        const starterDraft = buildBlankSermonDraft(bookId, book?.name ?? bookId, chapter, speaker);
+        if (anchorRef) {
+          starterDraft.primaryText = { ...anchorRef };
+        }
+        const inserted = insertIllustrationIntoSermonBlocks(
+          starterDraft.blocks,
+          illustration,
+          section
+        );
+        starterDraft.blocks = inserted.blocks;
+        const created = await createSermon(starterDraft);
+        trackPrivacyEvent('sermon_saved');
+        return created;
+      }
+
+      const target = sermons.find((s) => s.id === sermonId);
+      if (!target) {
+        return handleInsertIllustrationIntoSermon('create-new', illustration, section);
+      }
+      const inserted = insertIllustrationIntoSermonBlocks(target.blocks, illustration, section);
+      await updateSermon(target.id, {
+        title: target.title,
+        subtitle: target.subtitle,
+        seriesTitle: target.seriesTitle,
+        preachDate: target.preachDate,
+        location: target.location,
+        speakerName: target.speakerName,
+        primaryText: target.primaryText,
+        supportingTexts: target.supportingTexts,
+        bigIdea: target.bigIdea,
+        topics: target.topics,
+        status: target.status,
+        blocks: inserted.blocks,
+        estimatedMinutes: target.estimatedMinutes,
+      });
+      trackPrivacyEvent('sermon_saved');
+      return { ...target, blocks: inserted.blocks };
+    },
+    [
+      currentBookId,
+      currentChapter,
+      profile?.displayName,
+      firebaseUser?.displayName,
+      createSermon,
+      sermons,
+      updateSermon,
+    ]
+  );
+
+  const handleQuickJumpTarget = useCallback(
+    (target: QuickJumpTarget) => {
+      switch (target.type) {
+        case 'passage':
+          handleOpenPassage(target.ref);
+          break;
+        case 'sermon':
+          setPendingSermonId(target.sermonId);
+          selectTab('sermons', 'Sermons');
+          break;
+        case 'series':
+          setPendingPreachTab('series');
+          selectTab('sermons', 'Sermon Series');
+          break;
+        case 'memory':
+          setPendingNotesTab('memory');
+          selectTab('notes', 'Scripture Memory');
+          break;
+        case 'illustrations':
+          selectTab('illustrations', 'Illustrations');
+          break;
+        case 'notes':
+          setPendingNotesTab('notes');
+          selectTab('notes', 'Notes');
+          break;
+        case 'plan':
+          setPendingPlanId(target.planId);
+          selectTab('plans', 'Reading Plans');
+          break;
+        case 'tab':
+          selectTab(target.tab);
+          break;
+        case 'appearance':
+          setAppearanceOpen(true);
+          break;
+      }
+    },
+    [handleOpenPassage, selectTab]
+  );
+
   const shouldAutoShowOnboarding =
     authReady &&
     Boolean(firebaseUser) &&
@@ -589,7 +752,8 @@ function AppShellInner() {
     );
   }
 
-  const mobileTabs = navItems.slice(0, 5);
+  const mobilePrimaryTabs = navItems.slice(0, 4);
+  const isOverflowTabActive = !mobilePrimaryTabs.some((item) => item.id === activeTab);
 
   return (
     <div className="min-h-screen flex bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -611,11 +775,23 @@ function AppShellInner() {
         aria-label="Workspace navigation"
         className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] z-30"
       >
-        <div className="h-16 px-6 flex items-center gap-2.5 border-b border-[var(--border-subtle)]">
-          <Flame className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
-          <span className="scripture-prose text-xl font-medium tracking-tight text-[var(--text-primary)] whitespace-nowrap">
-            Lampstand
-          </span>
+        <div className="h-16 px-5 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Flame className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <span className="scripture-prose text-xl font-medium tracking-tight text-[var(--text-primary)] whitespace-nowrap">
+              Lampstand
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuickJumpOpen(true)}
+            title="Quick Jump (⌘K or Ctrl+K)"
+            aria-label="Quick Jump to any verse, sermon, note, or plan"
+            className="min-h-[32px] px-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent)]/40 text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors shrink-0"
+          >
+            <Search className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>⌘K</span>
+          </button>
         </div>
 
         {/* Mode Switcher inside Workspace Rail */}
@@ -669,11 +845,12 @@ function AppShellInner() {
                   <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
                   <span>{item.label}</span>
                 </span>
-                {(item.id === 'study' || item.id === 'sermons') && !isPro && (
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                    Pro
-                  </span>
-                )}
+                {(item.id === 'study' || item.id === 'sermons' || item.id === 'illustrations') &&
+                  !isPro && (
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Pro
+                    </span>
+                  )}
               </button>
             );
           })}
@@ -791,13 +968,29 @@ function AppShellInner() {
         {/* Compact Mobile Top Header (52px) */}
         <header className="md:hidden sticky top-0 z-30 h-[52px] px-4 flex items-center justify-between gap-3 bg-[var(--bg-surface)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]">
           <div className="flex items-center gap-2 min-w-0">
-            <Flame className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <Flame className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
             <span className="scripture-prose text-lg font-medium tracking-tight text-[var(--text-primary)] whitespace-nowrap">
               Lampstand
             </span>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label={`Current mode: ${mode}. Open workspace menu to switch mode`}
+              className="min-h-[28px] px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium capitalize text-[var(--text-secondary)] hover:text-[var(--accent)] whitespace-nowrap"
+            >
+              {mode}
+            </button>
           </div>
 
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setQuickJumpOpen(true)}
+              aria-label="Quick Jump to any verse, sermon, note, or plan"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
+            >
+              <Search className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => setAppearanceOpen(true)}
@@ -808,57 +1001,7 @@ function AppShellInner() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('prayer')}
-              aria-label="Prayer journal"
-              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
-                activeTab === 'prayer'
-                  ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-              }`}
-            >
-              <HeartHandshake className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('groups')}
-              aria-label="Small groups"
-              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
-                activeTab === 'groups'
-                  ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-              }`}
-            >
-              <Users className="w-4 h-4" />
-            </button>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => selectTab('admin', 'Admin Workspace')}
-                aria-label="Admin workspace"
-                className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
-                  activeTab === 'admin'
-                    ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
-                    : 'text-[var(--accent)] hover:bg-[var(--bg-elevated)]'
-                }`}
-              >
-                <Shield className="w-4 h-4" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => selectTab('guide', 'How to Use and Share')}
-              aria-label="How to use and share QR code"
-              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
-                activeTab === 'guide'
-                  ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
-              }`}
-            >
-              <QrCode className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('settings')}
+              onClick={() => selectTab('settings', 'Settings')}
               aria-label="Settings"
               className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
                 activeTab === 'settings'
@@ -991,6 +1134,8 @@ function AppShellInner() {
               bookmarks={bookmarks}
               isVerseBookmarked={isVerseBookmarked}
               onToggleBookmark={toggleBookmark}
+              isVerseInMemory={isVerseInMemory}
+              onToggleMemory={toggleMemoryCard}
               notes={notes}
               chapterNotes={getNotesForChapter(currentBookId, currentChapter)}
               existingTags={allTags.map((t) => t.tag)}
@@ -1104,6 +1249,14 @@ function AppShellInner() {
               onSetHighlight={setVerseHighlight}
               onRemoveHighlight={removeVerseHighlight}
               onToggleBookmark={toggleBookmark}
+              memoryCards={memoryCards}
+              isVerseInMemory={isVerseInMemory}
+              onAddMemoryCard={addMemoryCard}
+              onRemoveMemoryCard={removeMemoryCard}
+              onRecordMemoryPractice={recordPracticeResult}
+              onSetMemoryStage={setCardStage}
+              initialTab={pendingNotesTab}
+              onConsumeInitialTab={() => setPendingNotesTab(null)}
               onOpenPassage={handleOpenPassage}
             />
           )}
@@ -1220,8 +1373,19 @@ function AppShellInner() {
                 onCacheSermonOffline={cacheSermonForOfflinePulpit}
                 onSyncNow={syncSermonsNow}
                 onOpenPassage={handleOpenPassage}
+                illustrations={allIllustrations}
+                onSaveIllustration={createIllustration}
+                onOpenIllustrationLibrary={() => selectTab('illustrations', 'Illustrations')}
+                seriesList={seriesList}
+                onCreateSeries={createSeries}
+                onUpdateSeries={updateSeries}
+                onDeleteSeries={deleteSeries}
+                groups={leaderGroups}
+                onShareStudyToGroup={shareStudyToGroup}
                 initialSelectedSermonId={pendingSermonId}
                 onConsumeInitialSermonId={() => setPendingSermonId(null)}
+                initialTab={pendingPreachTab}
+                onConsumeInitialTab={() => setPendingPreachTab(null)}
               />
             ) : (
               <ProGateCard
@@ -1236,31 +1400,50 @@ function AppShellInner() {
               />
             ))}
 
-          {activeTab === 'illustrations' && (
-            <PhasePreviewView
-              phase="preach"
-              sectionTitle="Illustration Library"
-              description="Keep a private, searchable bank of stories, quotes, and metaphors linked to Scripture passages and ready to insert into any sermon."
-              plannedItems={[
-                'Categorized bank for stories, quotes, metaphors, and personal reflections',
-                'Tagging and Scripture passage links resolved from your translation source',
-                'One-tap insertion directly into sermon outlines',
-              ]}
-              onReturnToReader={() => selectTab('read', 'Read')}
-            />
-          )}
+          {activeTab === 'illustrations' &&
+            (isPro ? (
+              <IllustrationLibraryView
+                personalIllustrations={personalIllustrations}
+                curatedIllustrations={curatedIllustrations}
+                allIllustrations={allIllustrations}
+                allTags={illustrationTags}
+                isCloudSynced={illustrationsCloudSynced}
+                sermons={sermons}
+                currentBookId={currentBookId}
+                currentChapter={currentChapter}
+                translationId={preferences.defaultTranslationId}
+                onCreateIllustration={createIllustration}
+                onUpdateIllustration={updateIllustration}
+                onDeleteIllustration={deleteIllustration}
+                onSaveCuratedCopy={saveCuratedCopy}
+                onInsertIntoSermon={handleInsertIllustrationIntoSermon}
+                onOpenSermonInOutline={(sermonId) => {
+                  setPendingSermonId(sermonId);
+                  selectTab('sermons', 'Sermons');
+                }}
+                onOpenPassage={handleOpenPassage}
+              />
+            ) : (
+              <ProGateCard
+                title="Illustration Library & Vault"
+                description="Keep a private, searchable bank of stories, quotes, metaphors, and historical windows linked to verbatim Scripture and ready to insert into any sermon."
+                highlights={[
+                  '12 curated classic & historical starter illustrations plus your private cloud-synced vault',
+                  'One-tap insertion directly into any Sermon Outline section or Manuscript',
+                  'Opt-in Gemini brainstorming for fresh angles grounded in canonical Scripture',
+                ]}
+                onBack={() => selectTab('read', 'Read')}
+              />
+            ))}
         </main>
 
-        {/* Mobile Fixed Bottom Navigation Bar (60px) */}
+        {/* Mobile Fixed Bottom Navigation Bar (60px: 4 primary tabs + More workspace drawer) */}
         <nav
           className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] pb-safe"
           aria-label="Mobile navigation"
         >
-          <div
-            className="grid h-[60px] items-center"
-            style={{ gridTemplateColumns: `repeat(${mobileTabs.length}, minmax(0, 1fr))` }}
-          >
-            {mobileTabs.map((item) => {
+          <div className="grid grid-cols-5 h-[60px] items-center">
+            {mobilePrimaryTabs.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
@@ -1268,7 +1451,10 @@ function AppShellInner() {
                   key={item.id}
                   type="button"
                   aria-current={active ? 'page' : undefined}
-                  onClick={() => selectTab(item.id, item.label)}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    selectTab(item.id, item.label);
+                  }}
                   className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
                     active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
                   }`}
@@ -1280,14 +1466,200 @@ function AppShellInner() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              aria-expanded={mobileMenuOpen}
+              aria-label="More workspace tools and mode switcher"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                mobileMenuOpen || isOverflowTabActive
+                  ? 'text-[var(--accent)]'
+                  : 'text-[var(--text-muted)]'
+              }`}
+            >
+              <LayoutGrid className="w-5 h-5" aria-hidden="true" />
+              <span className="text-[11px] font-medium tracking-tight whitespace-nowrap">
+                More
+              </span>
+            </button>
           </div>
         </nav>
       </div>
 
+      {/* Mobile Workspace & Mode Drawer (solves tab overflow on Study & Preach modes) */}
+      {mobileMenuOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex items-end bg-black/45 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspace navigation and study mode"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div
+            className="w-full max-h-[82vh] overflow-y-auto rounded-t-3xl border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 pb-8 space-y-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Flame className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                <span className="scripture-prose text-lg font-medium text-[var(--text-primary)]">
+                  Workspace &amp; Mode
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close workspace menu"
+                className="min-h-[36px] min-w-[36px] rounded-xl border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Study Depth Mode Switcher on Mobile */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-[var(--text-muted)]">Study Depth Mode</p>
+              <div
+                className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                role="group"
+                aria-label="Study depth mode"
+              >
+                {(['explore', 'study', 'preach'] as AppMode[]).map((m) => {
+                  const active = mode === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => void setMode(m)}
+                      className={`min-h-[40px] rounded-lg text-xs font-medium capitalize transition-colors ${
+                        active
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Complete Destination Grid for Active Mode */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[var(--text-muted)]">All Destinations</p>
+              <div className="grid grid-cols-2 gap-2">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  const showPro =
+                    (item.id === 'study' || item.id === 'sermons' || item.id === 'illustrations') &&
+                    !isPro;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        selectTab(item.id, item.label);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`min-h-[46px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs font-medium transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5 min-w-0">
+                        <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {showPro && (
+                        <span className="text-[10px] font-semibold uppercase text-[var(--text-muted)]">
+                          Pro
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Utilities & Account */}
+            <div className="pt-3 border-t border-[var(--border-subtle)] grid grid-cols-2 gap-2">
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectTab('admin', 'Admin Workspace');
+                    setMobileMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-2"
+                >
+                  <Shield className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                  <span>Admin</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  selectTab('guide', 'How to Use and Share');
+                  setMobileMenuOpen(false);
+                }}
+                className="min-h-[44px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-2"
+              >
+                <QrCode className="w-4 h-4 shrink-0" />
+                <span>How to Use &amp; QR</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  selectTab('settings', 'Settings');
+                  setMobileMenuOpen(false);
+                }}
+                className="min-h-[44px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-2"
+              >
+                <Settings className="w-4 h-4 shrink-0" />
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  if (hasAdminFreeAccess) {
+                    selectTab('admin', 'Admin Workspace');
+                  } else {
+                    openPaywall();
+                  }
+                }}
+                className="min-h-[44px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--accent)] inline-flex items-center gap-2"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>
+                  {hasAdminFreeAccess ? 'Admin Access' : isPro ? 'Pro Active' : 'Upgrade Pro'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Persistent Background Audio Player Bar */}
       <AudioPlayerBar onOpenPassage={handleOpenPassage} />
 
-      {/* Global Utility Sheets */}
+      {/* Global Utility Sheets & Quick Jump */}
+      <QuickJumpModal
+        open={quickJumpOpen}
+        onClose={() => setQuickJumpOpen(false)}
+        translationId={preferences.defaultTranslationId}
+        isPro={isPro}
+        sermons={sermons}
+        seriesList={seriesList}
+        illustrations={allIllustrations}
+        notes={notes}
+        memoryCards={memoryCards}
+        plans={CURATED_READING_PLANS}
+        onSelectTarget={handleQuickJumpTarget}
+      />
       <AppearanceSheet open={appearanceOpen} onClose={() => setAppearanceOpen(false)} />
       <AuthSheet open={authSheetOpen} onClose={() => setAuthSheetOpen(false)} />
     </div>

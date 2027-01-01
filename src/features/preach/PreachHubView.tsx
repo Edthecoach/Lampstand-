@@ -1,28 +1,36 @@
 import { useEffect, useState } from 'react';
 import {
+  Calendar,
   Cloud,
   CloudOff,
   FileEdit,
   LayoutList,
   Library,
+  Lightbulb,
   Plus,
   RefreshCw,
   Scale,
 } from 'lucide-react';
 import { getScriptureRepository } from '../../core/scripture';
 import type {
+  GroupMembership,
+  Illustration,
   Sermon,
   SermonBlock,
+  SermonSeries,
   StudyOutline,
   TranslationId,
   VerseRef,
 } from '../../core/types/models';
+import type { IllustrationDraftInput } from './illustrationHelpers';
 import { PulpitView } from './PulpitView';
 import { SermonArchiveView } from './SermonArchiveView';
 import { SermonEditorView } from './SermonEditorView';
 import { SermonExportSheet } from './SermonExportSheet';
 import { SermonOutlineBuilderView } from './SermonOutlineBuilderView';
+import { SermonSeriesPlannerView } from './SermonSeriesPlannerView';
 import { SermonTypesGuideView } from './SermonTypesGuideView';
+import type { SermonSeriesDraftInput } from './seriesHelpers';
 import type { SermonTypeId } from './sermonTypesData';
 import {
   buildBlankSermonDraft,
@@ -31,6 +39,8 @@ import {
   buildTypedSermonDraft,
 } from './sermonTemplates';
 import type { SermonsSyncStatus, UpdateSermonPatch } from './useSermons';
+
+export type PreachWorkspaceTab = 'archive' | 'series' | 'outline' | 'editor' | 'types';
 
 interface PreachHubViewProps {
   sermons: Sermon[];
@@ -51,8 +61,28 @@ interface PreachHubViewProps {
   onCacheSermonOffline: (sermon: Sermon, translationId: TranslationId) => Promise<unknown>;
   onSyncNow: () => Promise<void>;
   onOpenPassage: (ref: VerseRef) => void;
+  illustrations: Illustration[];
+  onSaveIllustration: (draft: IllustrationDraftInput) => Promise<Illustration>;
+  onOpenIllustrationLibrary?: () => void;
+  seriesList: SermonSeries[];
+  onCreateSeries: (draft: SermonSeriesDraftInput) => Promise<SermonSeries>;
+  onUpdateSeries: (seriesId: string, draft: SermonSeriesDraftInput) => Promise<void>;
+  onDeleteSeries: (seriesId: string) => Promise<void>;
+  groups?: GroupMembership[];
+  onShareStudyToGroup?: (
+    groupId: string,
+    payload: {
+      title: string;
+      primaryText: Sermon['primaryText'];
+      bigIdea: string;
+      summary: string;
+      discussionQuestions: string[];
+    }
+  ) => Promise<void>;
   initialSelectedSermonId?: string | null;
   onConsumeInitialSermonId?: () => void;
+  initialTab?: PreachWorkspaceTab | null;
+  onConsumeInitialTab?: () => void;
 }
 
 export function PreachHubView({
@@ -74,12 +104,23 @@ export function PreachHubView({
   onCacheSermonOffline,
   onSyncNow,
   onOpenPassage,
+  illustrations,
+  onSaveIllustration,
+  onOpenIllustrationLibrary,
+  seriesList,
+  onCreateSeries,
+  onUpdateSeries,
+  onDeleteSeries,
+  groups = [],
+  onShareStudyToGroup,
   initialSelectedSermonId,
   onConsumeInitialSermonId,
+  initialTab,
+  onConsumeInitialTab,
 }: PreachHubViewProps) {
   const repo = getScriptureRepository();
 
-  const [tab, setTab] = useState<'archive' | 'outline' | 'editor' | 'types'>('archive');
+  const [tab, setTab] = useState<PreachWorkspaceTab>(initialTab ?? 'archive');
   const [selectedSermonId, setSelectedSermonId] = useState<string | null>(
     initialSelectedSermonId ?? null
   );
@@ -92,6 +133,12 @@ export function PreachHubView({
     setTab('outline');
     onConsumeInitialSermonId?.();
   }, [initialSelectedSermonId, onConsumeInitialSermonId]);
+
+  useEffect(() => {
+    if (!initialTab) return;
+    setTab(initialTab);
+    onConsumeInitialTab?.();
+  }, [initialTab, onConsumeInitialTab]);
 
   const selectedSermon =
     sermons.find((s) => s.id === selectedSermonId) ?? sermons[0] ?? null;
@@ -117,6 +164,57 @@ export function PreachHubView({
     );
     setSelectedSermonId(created.id);
     setTab(destination);
+  };
+
+  const handlePlanSermonForSlot = async (options: {
+    seriesId?: string;
+    seriesTitle?: string;
+    preachDate?: string;
+    primaryText?: VerseRef;
+    weekNumber?: number;
+  }) => {
+    const targetBookId = options.primaryText?.bookId ?? currentBookId;
+    const targetChapter = options.primaryText?.chapter ?? currentChapter;
+    const book = repo.getBook(targetBookId);
+    const base = buildBlankSermonDraft(
+      targetBookId,
+      book?.name ?? targetBookId,
+      targetChapter,
+      speakerName
+    );
+    const title = options.seriesTitle
+      ? `${options.seriesTitle} — Week ${options.weekNumber ?? 1}`
+      : options.preachDate
+        ? `Sunday Message (${options.preachDate})`
+        : base.title;
+
+    const created = await onCreateSermon({
+      ...base,
+      title,
+      seriesId: options.seriesId,
+      seriesTitle: options.seriesTitle ?? '',
+      preachDate: options.preachDate ?? base.preachDate,
+      primaryText: options.primaryText ?? base.primaryText,
+      status: 'idea',
+    });
+
+    if (options.seriesId) {
+      const parentSeries = seriesList.find((s) => s.id === options.seriesId);
+      if (parentSeries) {
+        await onUpdateSeries(parentSeries.id, {
+          title: parentSeries.title,
+          subtitle: parentSeries.subtitle,
+          themePassage: parentSeries.themePassage,
+          startDate: parentSeries.startDate,
+          endDate: parentSeries.endDate,
+          status: parentSeries.status,
+          sermonOrder: [...parentSeries.sermonOrder, created.id],
+        });
+      }
+    }
+
+    setSelectedSermonId(created.id);
+    setTab('outline');
   };
 
   const handleLoadSamples = async () => {
@@ -256,6 +354,20 @@ export function PreachHubView({
             <button
               type="button"
               role="tab"
+              aria-selected={tab === 'series'}
+              onClick={() => setTab('series')}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                tab === 'series'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Series</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={tab === 'outline'}
               onClick={() => setTab('outline')}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
@@ -298,6 +410,17 @@ export function PreachHubView({
             </button>
           </div>
 
+          {onOpenIllustrationLibrary && (
+            <button
+              type="button"
+              onClick={onOpenIllustrationLibrary}
+              className="min-h-[42px] px-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            >
+              <Lightbulb className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+              <span>Illustrations</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => void handleCreateNew('outline')}
@@ -310,7 +433,23 @@ export function PreachHubView({
       </header>
 
       {/* Active Workspace Tab */}
-      {tab === 'outline' ? (
+      {tab === 'series' ? (
+        <SermonSeriesPlannerView
+          seriesList={seriesList}
+          sermons={sermons}
+          translationId={translationId}
+          onCreateSeries={onCreateSeries}
+          onUpdateSeries={onUpdateSeries}
+          onDeleteSeries={onDeleteSeries}
+          onPlanSermonForSlot={handlePlanSermonForSlot}
+          onUpdateSermon={onUpdateSermon}
+          onOpenSermon={(sermon, target) => {
+            setSelectedSermonId(sermon.id);
+            setTab(target);
+          }}
+          onOpenPassage={onOpenPassage}
+        />
+      ) : tab === 'outline' ? (
         <SermonOutlineBuilderView
           sermons={sermons}
           activeSermon={selectedSermon}
@@ -326,6 +465,8 @@ export function PreachHubView({
           onEnterPulpit={handleEnterPulpit}
           onOpenExport={(sermon) => setExportSermon(sermon)}
           onOpenPassage={onOpenPassage}
+          illustrations={illustrations}
+          onSaveIllustration={onSaveIllustration}
         />
       ) : tab === 'types' ? (
         <SermonTypesGuideView
@@ -373,6 +514,8 @@ export function PreachHubView({
           onBackToArchive={() => setTab('archive')}
           onOpenOutlineBuilder={() => setTab('outline')}
           onOpenPassage={onOpenPassage}
+          illustrations={illustrations}
+          onSaveIllustration={onSaveIllustration}
         />
       )}
 
@@ -387,13 +530,15 @@ export function PreachHubView({
         />
       )}
 
-      {/* Export Sheet (PDF Manuscript, Bulletin Insert, PPTX Slide Deck) */}
+      {/* Export Sheet (PDF Manuscript, Bulletin Insert, PPTX Slide Deck, Discussion Guide) */}
       {exportSermon && (
         <SermonExportSheet
           open={Boolean(exportSermon)}
           onClose={() => setExportSermon(null)}
           sermon={exportSermon}
           translationId={translationId}
+          groups={groups}
+          onShareStudyToGroup={onShareStudyToGroup}
         />
       )}
     </div>
